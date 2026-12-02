@@ -3,39 +3,36 @@
   "session_id": "web-realtime-session",
   "signer_id": "signer-01",
   "close_reason": "Silêncio/inatividade de 3.5s (fim da frase detectado)",
-  "started_at": "2026-11-13T15:52:14.580Z",
-  "ended_at": "2026-11-13T15:52:17.180Z",
+  "started_at": "2026-11-18T13:38:15.531Z",
+  "ended_at": "2026-11-18T13:38:17.338Z",
   "raw_gloss_sequence": [
-    "ALUNO",
-    "ONTEM",
-    "ESTUDAR"
+    "ESTUDAR",
+    "AMANHA"
   ],
   "grammatical_gloss_sequence": [
-    "ONTEM",
-    "ALUNO",
+    "AMANHA",
     "ESTUDAR"
   ],
   "suggested_corrected_sentence": [
     "HOJE",
-    "ALUNO",
     "ESTUDAR"
   ],
   "was_syntactically_reordered": true,
   "had_low_confidence_replacements": true,
-  "portuguese_sentence": "O aluno estuda.",
+  "portuguese_sentence": "Ontem, o aluno.",
   "facial_markers": [
     "NEUTRO"
   ],
   "signs_detail": [
     {
-      "gloss": "ALUNO",
-      "category": "SUJEITO",
-      "confidence": 0.92,
+      "gloss": "ESTUDAR",
+      "category": "VERBO",
+      "confidence": 0.89,
       "needs_suggestion": false,
       "top_suggestion": null,
       "alternatives": [],
-      "start_at": "2026-11-13T15:52:14.580Z",
-      "end_at": "2026-11-13T15:52:15.680Z"
+      "start_at": "2026-11-18T13:38:15.531Z",
+      "end_at": "2026-11-18T13:38:16.631Z"
     },
     {
       "gloss": "ONTEM",
@@ -57,18 +54,8 @@
           "source": "i4_alternatives"
         }
       ],
-      "start_at": "2026-11-13T15:52:16.080Z",
-      "end_at": "2026-11-13T15:52:17.180Z"
-    },
-    {
-      "gloss": "ESTUDAR",
-      "category": "VERBO",
-      "confidence": 0.89,
-      "needs_suggestion": false,
-      "top_suggestion": null,
-      "alternatives": [],
-      "start_at": "2026-11-13T15:52:16.080Z",
-      "end_at": "2026-11-13T15:52:17.180Z"
+      "start_at": "2026-11-18T13:38:16.238Z",
+      "end_at": "2026-11-18T13:38:17.338Z"
     }
   ]
 }

@@ -1,0 +1,57 @@
+{
+  "received_at_local": "2026-11-18T10:38:20.152255",
+  "raw_kafka_envelope": {
+    "message_id": "72340a3d-81bd-40b7-90fa-0632f056d558",
+    "message_type": "event",
+    "schema": "ods.i4.sign",
+    "schema_version": "1.0",
+    "producer": "I4",
+    "published_at": "2026-11-18T13:38:15.131Z",
+    "occurred_at": "2026-11-18T13:38:15.131Z",
+    "payload": {
+      "sign": "ESTUDAR",
+      "confidence": 0.89,
+      "start_at": "2026-11-18T13:38:15.531Z",
+      "end_at": "2026-11-18T13:38:16.631Z",
+      "alternatives": [],
+      "signer_id": "signer-01"
+    },
+    "session_id": "web-realtime-session"
+  },
+  "a6_processed_result": {
+    "recognized_sign": "ESTUDAR",
+    "confidence": 0.89,
+    "in_lexicon": true,
+    "needs_correction_suggestion": false,
+    "status_message": "Sinal 'ESTUDAR' reconhecido com alta confiança (0.89).",
+    "suggested_alternatives": [],
+    "sentence_context": {
+      "accumulated_glosses": [
+        "ALUNO",
+        "ESTUDAR"
+      ],
+      "grammatical_order": [
+        "ALUNO",
+        "ESTUDAR"
+      ],
+      "was_reordered": false,
+      "portuguese_sentence": "O aluno estuda.",
+      "qwen3_generation": {
+        "status": "OK",
+        "model": "qwen3:4b",
+        "error": null
+      }
+    },
+    "context_tracking": {
+      "context_id": "frase-003",
+      "switched_to_new_context": false,
+      "previous_closed_context": null,
+      "active_glosses_in_context": [
+        "ESTUDAR"
+      ],
+      "active_grammatical_order": [
+        "ESTUDAR"
+      ]
+    }
+  }
+}
