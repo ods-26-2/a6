@@ -375,188 +375,782 @@ INDEX_HTML = """<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Componente A6</title>
+  <title>A6 · Tradutor Bidirecional de LIBRAS & Avatar 3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"></script>
   <style>
     :root {
-      --bg: #0f172a;
-      --card: #1e293b;
-      --border: #334155;
-      --text: #f8fafc;
+      --bg: #070b14;
+      --bg-gradient: radial-gradient(circle at 15% 0%, rgba(56, 189, 248, 0.08), transparent 40%),
+                     radial-gradient(circle at 85% 10%, rgba(129, 140, 248, 0.08), transparent 45%);
+      --card: rgba(17, 24, 39, 0.88);
+      --card-header: rgba(30, 41, 59, 0.45);
+      --inset: #0b1120;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(148, 163, 184, 0.28);
+      --text: #f1f5f9;
       --muted: #94a3b8;
       --primary: #38bdf8;
+      --primary-hover: #0ea5e9;
       --accent: #818cf8;
       --ok: #34d399;
       --warn: #fbbf24;
       --danger: #f87171;
+      --radius: 16px;
+      --radius-sm: 10px;
+      --shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.55);
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
-    body { background: var(--bg); color: var(--text); padding: 18px; line-height: 1.45; }
-    header {
-      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
-      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 20px; margin-bottom: 18px;
-    }
-    header h1 { font-size: 1.25rem; color: var(--primary); }
-    .badge { padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; background: #0284c733; color: var(--primary); border: 1px solid var(--primary); }
-    .badge.ok { background: #05966933; color: var(--ok); border-color: var(--ok); }
-    .badge.warn { background: #d9770633; color: var(--warn); border-color: var(--warn); }
 
-    .grid { display: grid; grid-template-columns: 1.15fr 1.15fr 1fr; gap: 16px; }
-    @media (max-width: 1200px) { .grid { grid-template-columns: 1fr; } }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background-color: var(--bg);
+      background-image: var(--bg-gradient);
+      background-attachment: fixed;
+      color: var(--text);
+      padding: 20px 24px 32px;
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    code, pre, .mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    code {
+      background: rgba(56, 189, 248, 0.1);
+      color: #7dd3fc;
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-size: 0.82em;
+      border: 1px solid rgba(56, 189, 248, 0.18);
+    }
+
+    /* Custom Scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.24); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.4); }
+
+    /* Top Header */
+    .app-shell {
+      max-width: 1520px;
+      margin: 0 auto;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 16px;
+      background: var(--card);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 22px;
+      margin-bottom: 20px;
+      box-shadow: var(--shadow);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .brand-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(129, 140, 248, 0.22));
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.4rem;
+      flex-shrink: 0;
+    }
+
+    header h1 {
+      font-size: 1.2rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      background: linear-gradient(90deg, #f8fafc 0%, #38bdf8 60%, #818cf8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .brand-sub {
+      font-size: 0.83rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .header-badges {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      background: rgba(56, 189, 248, 0.12);
+      color: var(--primary);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      letter-spacing: 0.01em;
+    }
+    .badge.ok {
+      background: rgba(52, 211, 153, 0.12);
+      color: var(--ok);
+      border-color: rgba(52, 211, 153, 0.35);
+    }
+    .badge.warn {
+      background: rgba(251, 191, 36, 0.12);
+      color: var(--warn);
+      border-color: rgba(251, 191, 36, 0.35);
+    }
+
+    .pulse-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+      display: inline-block;
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+
+    /* Main 3-Column Grid */
+    .grid {
+      display: grid;
+      grid-template-columns: 1.08fr 1.12fr 1.05fr;
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 1260px) {
+      .grid { grid-template-columns: 1fr 1fr; }
+      .card.avatar-col { grid-column: span 2; }
+    }
+    @media (max-width: 860px) {
+      body { padding: 14px; }
+      .grid { grid-template-columns: 1fr; }
+      .card.avatar-col { grid-column: span 1; }
+    }
 
     .card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
-      display: flex; flex-direction: column; gap: 12px;
+      background: var(--card);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      box-shadow: var(--shadow);
     }
-    .card h2 { font-size: 1.05rem; color: var(--primary); border-bottom: 1px solid var(--border); padding-bottom: 8px; }
-    label { font-size: 0.84rem; color: var(--muted); display: block; margin-bottom: 4px; }
-    input[type="text"], select {
-      width: 100%; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border);
-      background: #0b1120; color: var(--text); font-size: 0.92rem;
-    }
-    button {
-      background: var(--primary); color: #0f172a; border: none; border-radius: 8px;
-      padding: 9px 14px; font-weight: 700; cursor: pointer; transition: 0.15s; font-size: 0.88rem;
-    }
-    button:hover { filter: brightness(1.1); }
-    button.secondary { background: #334155; color: var(--text); }
-    button.warn-btn { background: var(--warn); color: #0f172a; }
 
+    .card-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .card-title h2 {
+      font-size: 1.02rem;
+      font-weight: 700;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      letter-spacing: -0.01em;
+    }
+
+    .step-tag {
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 3px 9px;
+      border-radius: 6px;
+      background: rgba(129, 140, 248, 0.14);
+      color: #a5b4fc;
+      border: 1px solid rgba(129, 140, 248, 0.25);
+    }
+
+    .section-subtitle {
+      font-size: 0.84rem;
+      color: var(--muted);
+      background: rgba(148, 163, 184, 0.06);
+      border-left: 3px solid var(--primary);
+      padding: 8px 12px;
+      border-radius: 0 8px 8px 0;
+    }
+
+    label {
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+    }
+
+    input[type="text"], select {
+      width: 100%;
+      padding: 10px 13px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--inset);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.92rem;
+      transition: border-color 0.2s, box-shadow 0.2s;
+      outline: none;
+    }
+
+    input[type="text"]:focus, select:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18);
+    }
+
+    /* Range Slider */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      background: #1e293b;
+      border-radius: 999px;
+      outline: none;
+      margin-top: 8px;
+      cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--primary);
+      border: 2px solid #0f172a;
+      box-shadow: 0 0 8px rgba(56, 189, 248, 0.6);
+      cursor: pointer;
+      transition: transform 0.15s;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+
+    /* Buttons */
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      background: linear-gradient(135deg, #38bdf8 0%, #0284c7 100%);
+      color: #04101d;
+      border: none;
+      border-radius: var(--radius-sm);
+      padding: 10px 15px;
+      font-family: inherit;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.12s, filter 0.15s, box-shadow 0.15s;
+      font-size: 0.86rem;
+      box-shadow: 0 4px 12px rgba(56, 189, 248, 0.22);
+    }
+    button:hover:not(:disabled) {
+      filter: brightness(1.08);
+      transform: translateY(-1px);
+      box-shadow: 0 6px 16px rgba(56, 189, 248, 0.3);
+    }
+    button:active:not(:disabled) { transform: translateY(0); }
+    button:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+
+    button.secondary {
+      background: rgba(51, 65, 85, 0.65);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      box-shadow: none;
+    }
+    button.secondary:hover:not(:disabled) {
+      background: rgba(71, 85, 105, 0.8);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    }
+
+    button.warn-btn {
+      background: linear-gradient(135deg, #fbbf24 0%, #d97706 100%);
+      color: #1c1002;
+      box-shadow: 0 4px 12px rgba(251, 191, 36, 0.2);
+    }
+
+    button.ok-btn {
+      background: rgba(16, 185, 129, 0.16);
+      color: var(--ok);
+      border: 1px solid rgba(52, 211, 153, 0.4);
+      box-shadow: none;
+    }
+    button.ok-btn:hover:not(:disabled) {
+      background: rgba(16, 185, 129, 0.26);
+    }
+
+    button.replay-btn {
+      width: 100%;
+      background: rgba(56, 189, 248, 0.12);
+      color: var(--primary);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      box-shadow: none;
+      padding: 9px 14px;
+    }
+    button.replay-btn:hover:not(:disabled) {
+      background: rgba(56, 189, 248, 0.22);
+    }
+
+    .row { display: flex; gap: 10px; align-items: center; }
+    .control-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 520px) { .control-grid { grid-template-columns: 1fr; } }
+
+    /* Quick Example Chips */
+    .quick-examples {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+    .quick-label {
+      font-size: 0.74rem;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .chip-btn {
+      background: rgba(148, 163, 184, 0.08);
+      color: #cbd5e1;
+      border: 1px solid var(--border);
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 500;
+      box-shadow: none;
+    }
+    .chip-btn:hover:not(:disabled) {
+      background: rgba(56, 189, 248, 0.14);
+      border-color: rgba(56, 189, 248, 0.38);
+      color: var(--primary);
+      box-shadow: none;
+    }
+
+    /* Pills & Boxes */
     .pill-list { display: flex; flex-wrap: wrap; gap: 6px; }
     .pill {
-      background: #0b1120; border: 1px solid var(--border); padding: 4px 10px;
-      border-radius: 6px; font-size: 0.82rem; font-family: monospace;
+      display: inline-flex;
+      align-items: center;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      border-radius: 7px;
+      font-size: 0.79rem;
+      font-family: 'JetBrains Mono', monospace;
+      transition: transform 0.12s, border-color 0.15s;
     }
-    .pill.gloss { border-color: var(--primary); color: var(--primary); font-weight: bold; }
-    .pill.sug { border-color: var(--warn); color: var(--warn); cursor: pointer; }
-    .pill.marker { border-color: var(--accent); color: var(--accent); }
+    .pill.gloss {
+      background: rgba(56, 189, 248, 0.12);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #7dd3fc;
+      font-weight: 700;
+    }
+    .pill.sug {
+      background: rgba(251, 191, 36, 0.12);
+      border-color: rgba(251, 191, 36, 0.5);
+      color: var(--warn);
+      cursor: pointer;
+    }
+    .pill.sug:hover {
+      background: rgba(251, 191, 36, 0.22);
+      transform: translateY(-1px);
+    }
+    .pill.marker {
+      background: rgba(129, 140, 248, 0.12);
+      border-color: rgba(129, 140, 248, 0.45);
+      color: #a5b4fc;
+    }
+    .pill.lex-item {
+      cursor: pointer;
+    }
+    .pill.lex-item:hover {
+      border-color: var(--primary);
+      color: var(--primary);
+    }
 
-    .box { background: #0b1120; border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 0.85rem; }
-    .row { display: flex; gap: 10px; align-items: center; }
-    model-viewer { width: 100%; height: 290px; background: #0b1120; border-radius: 10px; border: 1px solid var(--border); }
-    canvas#trajCanvas { width: 100%; height: 190px; background: #070b14; border-radius: 8px; border: 1px solid var(--border); }
-    pre { font-family: monospace; font-size: 0.76rem; white-space: pre-wrap; word-break: break-all; color: #cbd5e1; max-height: 170px; overflow-y: auto; }
+    .box {
+      background: var(--inset);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 13px 14px;
+      font-size: 0.85rem;
+    }
+    .box-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 700;
+      font-size: 0.84rem;
+      margin-bottom: 8px;
+    }
+
+    .ai-quote {
+      margin-top: 8px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(56, 189, 248, 0.08));
+      border: 1px solid rgba(52, 211, 153, 0.35);
+      color: #ecfdf5;
+      font-size: 0.92rem;
+    }
+    .ai-quote-label {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--ok);
+      font-weight: 700;
+      display: block;
+      margin-bottom: 2px;
+    }
+
+    .divider {
+      height: 1px;
+      background: var(--border);
+      margin: 6px 0;
+      border: none;
+    }
+
+    /* 3D Viewer & Canvas */
+    .stage-3d {
+      position: relative;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--border-strong);
+      background: radial-gradient(circle at 50% 35%, #1e293b 0%, #070b14 85%);
+    }
+
+    model-viewer {
+      width: 100%;
+      height: 310px;
+      background: transparent;
+      display: block;
+    }
+
+    canvas#trajCanvas {
+      width: 100%;
+      height: 190px;
+      background-color: #050811;
+      background-image:
+        linear-gradient(rgba(56, 189, 248, 0.05) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(56, 189, 248, 0.05) 1px, transparent 1px);
+      background-size: 24px 24px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      display: block;
+    }
+
+    .canvas-legend {
+      display: flex;
+      gap: 12px;
+      font-size: 0.74rem;
+      color: var(--muted);
+      margin-top: 6px;
+    }
+    .legend-dot {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .legend-dot span {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    .sub-section-title {
+      font-size: 0.88rem;
+      font-weight: 700;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-top: 6px;
+    }
+
+    .sim-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    @media (max-width: 520px) { .sim-grid { grid-template-columns: 1fr; } }
+    .sim-grid button {
+      font-size: 0.8rem;
+      padding: 8px 10px;
+      justify-content: flex-start;
+    }
+    .sim-grid button.full-span {
+      grid-column: 1 / -1;
+      justify-content: center;
+    }
+
+    .closed-scroll {
+      max-height: 250px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .closed-item {
+      background: rgba(30, 41, 59, 0.35);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
   </style>
 </head>
 <body>
-  <header>
-    <div>
-      <h1>A6 · Tradutor Bidirecional de LIBRAS & Avatar 3D (Camada 4 · Arquitetura 6c)</h1>
-      <div style="font-size: 0.82rem; color: var(--muted);">
-        Integração em Tempo Real via Kafka com <b>I4</b> (Captura/Visão) e <b>S6</b> (Síntese de Trajetórias) + Sugestão de Correção
-      </div>
-    </div>
-    <div class="row">
-      <span id="kafkaBadge" class="badge">Kafka: verificando...</span>
-      <span id="lexiconBadge" class="badge ok">LEXICON: 100 sinais</span>
-    </div>
-  </header>
-
-  <div class="grid">
-    <!-- COLUNA 1: PORTUGUÊS -> LIBRAS (A6 -> S6) -->
-    <div class="card">
-      <h2>1. Português ➔ LIBRAS (Comando p/ S6 + Pré-Validação)</h2>
-      <div>
-        <label>Digite uma frase em Português (ou glosas fora do léxico para testar a Sugestão):</label>
-        <input type="text" id="ptInput" value="Amanhã o estudante desejar estudar no colégio?" onkeydown="if(event.key==='Enter') translatePtToLibras();" />
-      </div>
-      <div class="row">
-        <div style="flex:1;">
-          <label>Velocidade (`speed_factor`): <b id="speedVal">1.0x</b></label>
-          <input type="range" id="speedInput" min="0.5" max="2.0" step="0.1" value="1.0" style="width:100%;"
-                 oninput="document.getElementById('speedVal').innerText = this.value + 'x'; applySpeedToViewer(this.value);" />
+  <div class="app-shell">
+    <header>
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">🤟</div>
+        <div>
+          <h1>A6 · Tradutor Bidirecional de LIBRAS &amp; Avatar 3D</h1>
+          <div class="brand-sub">
+            Orquestração em tempo real via Kafka com <b>I4</b> (Visão) e <b>S6</b> (Síntese de Avatar) + Qwen3 4B
+          </div>
         </div>
-        <div style="flex:1;">
-          <label>Marcador Facial Gramatical (`markers`):</label>
-          <select id="markerSelect">
-            <option value="AUTO">Automático pela Frase</option>
-            <option value="INTERROGATIVA_SN">INTERROGATIVA_SN</option>
-            <option value="INTERROGATIVA_QU">INTERROGATIVA_QU</option>
-            <option value="NEGACAO">NEGACAO</option>
-            <option value="AFIRMACAO">AFIRMACAO</option>
-            <option value="INTENSIDADE">INTENSIDADE</option>
-            <option value="NEUTRO">NEUTRO</option>
+      </div>
+      <div class="header-badges">
+        <span id="kafkaBadge" class="badge"><span class="pulse-dot"></span> Kafka: verificando...</span>
+        <span id="lexiconBadge" class="badge ok">LEXICON: 100 sinais</span>
+      </div>
+    </header>
+
+    <div class="grid">
+      <!-- COLUNA 1: PORTUGUÊS -> LIBRAS (A6 -> S6) -->
+      <section class="card">
+        <div class="card-title">
+          <h2><span>💬</span> 1. Português ➔ LIBRAS</h2>
+          <span class="step-tag">Saída p/ Avatar S6</span>
+        </div>
+
+        <div>
+          <label for="ptInput">
+            <span>Frase em Português (ou glosas para validar)</span>
+          </label>
+          <input
+            type="text"
+            id="ptInput"
+            placeholder="Ex: Amanhã o estudante desejar estudar no colégio?"
+            value="Amanhã o estudante desejar estudar no colégio?"
+            onkeydown="if(event.key==='Enter') translatePtToLibras();"
+          />
+          <div class="quick-examples">
+            <span class="quick-label">Exemplos:</span>
+            <button type="button" class="chip-btn" onclick="useQuickPhrase('Amanhã o estudante desejar estudar no colégio?')">Estudante / Colégio</button>
+            <button type="button" class="chip-btn" onclick="useQuickPhrase('O aluno deseja ir ao banco amanhã?')">Ir ao Banco</button>
+            <button type="button" class="chip-btn" onclick="useQuickPhrase('Ontem professor ajudar amigo')">Ontem Professor</button>
+          </div>
+        </div>
+
+        <div class="control-grid">
+          <div class="box" style="padding:10px 12px;">
+            <label for="speedInput">
+              <span>Velocidade</span>
+              <b id="speedVal" style="color:var(--primary);">1.0x</b>
+            </label>
+            <input
+              type="range"
+              id="speedInput"
+              min="0.5"
+              max="2.0"
+              step="0.1"
+              value="1.0"
+              oninput="document.getElementById('speedVal').innerText = this.value + 'x'; applySpeedToViewer(this.value);"
+            />
+          </div>
+          <div class="box" style="padding:10px 12px;">
+            <label for="markerSelect"><span>Expressão Facial</span></label>
+            <select id="markerSelect">
+              <option value="AUTO">Automático pela Frase</option>
+              <option value="INTERROGATIVA_SN">INTERROGATIVA_SN</option>
+              <option value="INTERROGATIVA_QU">INTERROGATIVA_QU</option>
+              <option value="NEGACAO">NEGACAO</option>
+              <option value="AFIRMACAO">AFIRMACAO</option>
+              <option value="INTENSIDADE">INTENSIDADE</option>
+              <option value="NEUTRO">NEUTRO</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="row">
+          <button id="translateBtn" onclick="translatePtToLibras()" style="flex:2;">
+            🚀 Traduzir e Animar Avatar
+          </button>
+          <button
+            class="secondary"
+            onclick="testUnknownSignFallback()"
+            title="Envia palavra fora do léxico sem substituir antes para testar unknown_signs do S6"
+          >
+            Testar Fallback
+          </button>
+        </div>
+
+        <div id="s6ResultBox" class="box">
+          <div style="color:var(--muted); text-align:center; padding:8px 0;">
+            Digite uma frase acima e clique em <b>Traduzir e Animar Avatar</b> para validar no léxico e sintetizar no S6.
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="sub-section-title">
+          <span>🎥 Autoria de Léxico (Captura I4)</span>
+          <code>ods.i4.lexicon_capture</code>
+        </div>
+        <div class="row">
+          <input type="text" id="captureInput" placeholder="Nova glosa (ex: PROFESSOR)" value="PROFESSOR" />
+          <button class="secondary" onclick="captureSignI4()" style="white-space:nowrap;">🎥 Capturar</button>
+        </div>
+        <div id="captureBox" class="box" style="display:none;"></div>
+      </section>
+
+      <!-- COLUNA 2: LIBRAS -> PORTUGUÊS (I4 -> A6 EM TEMPO REAL) -->
+      <section class="card">
+        <div class="card-title">
+          <h2><span>👁️</span> 2. LIBRAS ➔ Português</h2>
+          <span class="step-tag">Entrada I4 · Tempo Real</span>
+        </div>
+
+        <div class="section-subtitle">
+          Sinais com pausa &lt; 3.0s permanecem na <b>mesma frase</b>. Pausas &ge; 3.0s encerram a frase atual e iniciam um <b>novo contexto</b>.
+        </div>
+
+        <div class="box">
+          <div class="box-header" style="margin-bottom:2px;">
+            <span>Simular Sinais de Visão (I4)</span>
+            <code>ods.i4.sign</code>
+          </div>
+          <div class="sim-grid">
+            <button class="secondary" onclick="sendI4Sign('ALUNO', 0.92, [], 'NEUTRO', 0.4)">
+              ➕ 'ALUNO' <span style="opacity:0.65;font-size:0.74rem;margin-left:auto;">92%</span>
+            </button>
+            <button class="secondary" onclick="sendI4Sign('ESTUDAR', 0.89, [], 'NEUTRO', 0.4)">
+              ➕ 'ESTUDAR' <span style="opacity:0.65;font-size:0.74rem;margin-left:auto;">89%</span>
+            </button>
+            <button class="warn-btn full-span" onclick="sendI4Sign('ONTEM', 0.56, [{sign:'HOJE',confidence:0.35},{sign:'AMANHA',confidence:0.09}], 'NEUTRO', 0.4)">
+              ⚠️ + 'ONTEM' (Baixa Conf. 56% ➔ Sugere 'HOJE')
+            </button>
+            <button onclick="sendI4Sign('VOCE', 0.94, [], 'INTERROGATIVA_SN', 5.0)">
+              ⏸️ Pausa 5s + 'VOCE'
+            </button>
+            <button class="ok-btn" onclick="closeSentenceNow()">
+              ✅ Fechar Frase Agora
+            </button>
+          </div>
+        </div>
+
+        <div class="box" style="border-color: rgba(56, 189, 248, 0.25);">
+          <div class="box-header" style="color:var(--primary);">
+            <span>🟢 Frase Ativa (Contexto Aberto)</span>
+            <span class="pulse-dot" style="color:var(--ok);"></span>
+          </div>
+          <div id="activeContextBox">Nenhum sinal em aberto no momento.</div>
+        </div>
+
+        <div class="box">
+          <div class="box-header" style="color:var(--ok);">
+            <span>📚 Histórico de Frases Fechadas</span>
+            <code>FRASE_FECHADA_*.json</code>
+          </div>
+          <div id="closedSentencesBox" class="closed-scroll">Nenhuma frase fechada ainda.</div>
+        </div>
+      </section>
+
+      <!-- COLUNA 3: AVATAR 3D & TRAJETÓRIA S6 -->
+      <section class="card avatar-col">
+        <div class="card-title">
+          <h2><span>🤖</span> 3. Avatar 3D &amp; Trajetória</h2>
+          <select id="glbSelect" onchange="changeGlbModel(this.value)" style="width:auto; max-width:210px; padding:6px 10px; font-size:0.8rem;">
+            <option value="/avatar/saida/aluno_corrigido.glb">aluno_corrigido.glb (Animado)</option>
+            <option value="/avatar/ybot.glb">ybot.glb (Base)</option>
           </select>
         </div>
-      </div>
-      <div class="row">
-        <button id="translateBtn" onclick="translatePtToLibras()" style="flex:2;">🚀 Pré-Validar e Enviar `ods.s6.synthesis.command`</button>
-        <button class="secondary" onclick="testUnknownSignFallback()" title="Envia palavra fora do léxico sem substituir antes para testar unknown_signs do S6">Testar `unknown_signs`</button>
-      </div>
 
-      <div id="s6ResultBox" class="box">
-        <div style="color:var(--muted);">Clique no botão acima para validar as palavras contra o LEXICON de 100 sinais e sintetizar com o S6.</div>
-      </div>
-
-      <h2>Autoria de Léxico (`ods.i4.lexicon_capture.command`)</h2>
-      <div class="row">
-        <input type="text" id="captureInput" placeholder="Nova glosa (ex: PROFESSOR)" value="PROFESSOR" />
-        <button class="secondary" onclick="captureSignI4()">🎥 Capturar em I4</button>
-      </div>
-      <div id="captureBox" class="box" style="display:none;"></div>
-    </div>
-
-    <!-- COLUNA 2: LIBRAS -> PORTUGUÊS (I4 -> A6 EM TEMPO REAL) -->
-    <div class="card">
-      <h2>2. LIBRAS ➔ Português (`ods.i4.sign` + Agregador de Contexto)</h2>
-      <div style="font-size:0.82rem; color:var(--muted);">
-        Recebe sinais em tempo real do barramento Kafka (I4). Sinais com pausa &lt; 3.0s ficam na <b>mesma frase</b>; pausas &ge; 3.0s fecham a frase e abrem <b>novo contexto</b>.
-      </div>
-
-      <div class="box">
-        <label>Simular Chegada de Sinal em Tempo Real de I4 (`ods.i4.sign`):</label>
-        <div class="row" style="margin-top:6px; flex-wrap:wrap;">
-          <button class="secondary" onclick="sendI4Sign('ALUNO', 0.92, [], 'NEUTRO', 0.4)">+ 'ALUNO' (conf 0.92)</button>
-          <button class="secondary" onclick="sendI4Sign('ESTUDAR', 0.89, [], 'NEUTRO', 0.4)">+ 'ESTUDAR' (conf 0.89)</button>
-          <button class="warn-btn" onclick="sendI4Sign('ONTEM', 0.56, [{sign:'HOJE',confidence:0.35},{sign:'AMANHA',confidence:0.09}], 'NEUTRO', 0.4)">
-            ⚠️ + 'ONTEM' (Baixa Conf 0.56 ➔ Sugere 'HOJE')
-          </button>
-          <button onclick="sendI4Sign('VOCE', 0.94, [], 'INTERROGATIVA_SN', 5.0)">
-            ⏸️ Pausa 5s + 'VOCE' (Novo Contexto!)
-          </button>
-          <button class="secondary" onclick="closeSentenceNow()">✅ Fechar Frase Agora</button>
+        <div class="stage-3d">
+          <model-viewer
+            id="avatarViewer"
+            src="/avatar/saida/aluno_corrigido.glb"
+            animation-name="ArmatureAction"
+            camera-controls
+            autoplay
+            shadow-intensity="1"
+            ar>
+          </model-viewer>
         </div>
-      </div>
 
-      <div class="box">
-        <div style="font-weight:700; color:var(--primary); margin-bottom:6px;">🟢 Frase Ativa (Contexto Aberto em Tempo Real):</div>
-        <div id="activeContextBox">Nenhum sinal em aberto no momento.</div>
-      </div>
+        <button type="button" class="replay-btn" onclick="replayAvatar()">
+          🔄 Replay da Animação (Tocar Novamente)
+        </button>
 
-      <div class="box">
-        <div style="font-weight:700; color:var(--ok); margin-bottom:6px;">📚 Frases Fechadas por Contexto (`FRASE_FECHADA_*.json`):</div>
-        <div id="closedSentencesBox">Nenhuma frase fechada ainda.</div>
-      </div>
-    </div>
-
-    <!-- COLUNA 3: AVATAR 3D & TRAJETÓRIA S6 -->
-    <div class="card">
-      <h2>3. Renderização do Avatar 3D & Trajetória S6</h2>
-      <div class="row" style="justify-content:space-between;">
-        <span style="font-size:0.82rem; color:var(--muted);">Modelo 3D Mixamo (`.glb`):</span>
-        <select id="glbSelect" onchange="changeGlbModel(this.value)" style="width:auto;">
-          <option value="/avatar/saida/aluno_corrigido.glb">aluno_corrigido.glb (Animado)</option>
-          <option value="/avatar/ybot.glb">ybot.glb (Base)</option>
-        </select>
-      </div>
-
-      <model-viewer id="avatarViewer" src="/avatar/saida/aluno_corrigido.glb" animation-name="ArmatureAction" camera-controls autoplay shadow-intensity="1" ar></model-viewer>
-      <div class="row" style="margin-top:6px; margin-bottom:10px; gap:8px;">
-        <button type="button" class="btn" onclick="replayAvatar()" style="flex:1; padding:7px 12px; font-size:0.85rem;">🔄 Replay da Animação (Tocar Novamente)</button>
-      </div>
-
-      <div>
-        <div class="row" style="justify-content:space-between; margin-bottom:4px;">
-          <label>Player da Trajetória Recebida de S6 (`trajectory_ref`):</label>
-          <span id="trajStatus" class="badge">Pronto</span>
+        <div class="box">
+          <div class="box-header">
+            <span>📡 Telemetria da Trajetória 2D</span>
+            <span id="trajStatus" class="badge">Pronto</span>
+          </div>
+          <canvas id="trajCanvas" width="420" height="190"></canvas>
+          <div class="canvas-legend">
+            <div class="legend-dot"><span style="background:#38bdf8;"></span> Corpo</div>
+            <div class="legend-dot"><span style="background:#34d399;"></span> Mão Direita</div>
+            <div class="legend-dot"><span style="background:#fbbf24;"></span> Mão Esquerda</div>
+          </div>
         </div>
-        <canvas id="trajCanvas" width="420" height="190"></canvas>
-      </div>
 
-      <div class="box">
-        <div style="font-weight:700; margin-bottom:4px;">📖 Artefato `LEXICON` de A6 (100 Sinais Oficiais + Marcadores):</div>
-        <div id="lexiconPills" class="pill-list" style="max-height:110px; overflow-y:auto;"></div>
-      </div>
+        <div class="box">
+          <div class="box-header">
+            <span>📖 Léxico Oficial A6 (100 Sinais)</span>
+          </div>
+          <input
+            type="text"
+            id="lexiconFilter"
+            placeholder="Filtrar sinais (clique no sinal para inserir na frase)..."
+            oninput="filterLexicon(this.value)"
+            style="padding:7px 10px; font-size:0.8rem; margin-bottom:8px;"
+          />
+          <div id="lexiconPills" class="pill-list" style="max-height:118px; overflow-y:auto;"></div>
+        </div>
+      </section>
     </div>
   </div>
 
@@ -564,6 +1158,31 @@ INDEX_HTML = """<!DOCTYPE html>
     let currentTrajFrames = [];
     let currentTrajIndex = 0;
     let currentSpeedFactor = 1.0;
+
+    function useQuickPhrase(phrase) {
+      const inp = document.getElementById('ptInput');
+      if (inp) {
+        inp.value = phrase;
+        inp.focus();
+      }
+    }
+
+    function appendGlossToInput(gloss) {
+      const inp = document.getElementById('ptInput');
+      if (!inp) return;
+      const cur = inp.value.trim();
+      inp.value = cur ? `${cur} ${gloss}` : gloss;
+      inp.focus();
+    }
+
+    function filterLexicon(query) {
+      const q = (query || '').trim().toUpperCase();
+      const pills = document.querySelectorAll('#lexiconPills .pill');
+      pills.forEach(p => {
+        const text = (p.innerText || '').toUpperCase();
+        p.style.display = (!q || text.includes(q)) ? 'inline-flex' : 'none';
+      });
+    }
 
     function applySpeedToViewer(speed) {
       currentSpeedFactor = parseFloat(speed) || 1.0;
@@ -624,7 +1243,7 @@ INDEX_HTML = """<!DOCTYPE html>
         const data = await res.json();
 
         const kb = document.getElementById('kafkaBadge');
-        kb.innerText = `Kafka (${data.kafka_broker}): ` + (data.kafka_connected ? 'Conectado' : 'Local/Mock');
+        kb.innerHTML = `<span class="pulse-dot"></span> Kafka (${data.kafka_broker}): ` + (data.kafka_connected ? 'Conectado' : 'Local/Mock');
         kb.className = 'badge ' + (data.kafka_connected ? 'ok' : 'warn');
 
         document.getElementById('lexiconBadge').innerText = `${data.lexicon_version} (${data.lexicon_count} sinais)`;
@@ -633,7 +1252,7 @@ INDEX_HTML = """<!DOCTYPE html>
         const lexContainer = document.getElementById('lexiconPills');
         if (lexContainer.children.length === 0 && data.lexicon_signs) {
           lexContainer.innerHTML = data.lexicon_signs.map(s =>
-            `<span class="pill" title="${s.category}: ${s.sequence_ref}">${s.gloss}</span>`
+            `<span class="pill lex-item" title="${s.category}: ${s.sequence_ref} (clique para adicionar)" onclick="appendGlossToInput('${s.gloss}')">${s.gloss}</span>`
           ).join('');
         }
 
@@ -654,12 +1273,15 @@ INDEX_HTML = """<!DOCTYPE html>
             }).join(' ');
 
             return `
-              <div><b>ID do Contexto:</b> <span class="badge">${ctx.context_id}</span> | <b>Marcadores:</b> <span class="pill marker">${ctx.facial_markers.join(', ')}</span></div>
-              <div style="margin-top:6px;"><b>Sinais recebidos:</b> ${detailsHtml}</div>
-              <div style="margin-top:6px;"><b>Ordem Gramatical [T+S+O+V]:</b> <span class="pill gloss">${ctx.grammatical_order.join(' ➔ ')}</span></div>
-              ${ctx.portuguese_sentence ? `<div style="margin-top:6px; color:var(--ok);">💬 <b>Tradução IA (Qwen3 4B):</b> "${ctx.portuguese_sentence}"</div>` : ''}
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+                <div><b>Contexto:</b> <span class="badge">${ctx.context_id}</span></div>
+                <div><b>Marcadores:</b> <span class="pill marker">${ctx.facial_markers.join(', ')}</span></div>
+              </div>
+              <div style="margin-top:8px;"><b>Sinais recebidos:</b><div class="pill-list" style="margin-top:4px;">${detailsHtml}</div></div>
+              <div style="margin-top:8px;"><b>Ordem Gramatical [T+S+O+V]:</b> <span class="pill gloss">${ctx.grammatical_order.join(' ➔ ')}</span></div>
+              ${ctx.portuguese_sentence ? `<div class="ai-quote"><span class="ai-quote-label">Tradução IA · Qwen3 4B</span>“${ctx.portuguese_sentence}”</div>` : ''}
             `;
-          }).join('<hr style="margin:8px 0;border-color:var(--border);"/>');
+          }).join('<hr class="divider"/>');
         }
 
         // Frases fechadas
@@ -668,12 +1290,15 @@ INDEX_HTML = """<!DOCTYPE html>
           closedBox.innerHTML = '<span style="color:var(--muted);">Nenhuma frase fechada ainda.</span>';
         } else {
           closedBox.innerHTML = data.closed_sentences.map(c => `
-            <div style="border-bottom:1px solid var(--border); padding:6px 0;">
-              <div><span class="badge ok">${c.context_id}</span> <span style="font-size:0.78rem;color:var(--muted);">${c.close_reason}</span></div>
-              <div style="margin-top:4px;"><b>Recebido:</b> <code>${c.raw_gloss_sequence.join(' ')}</code> ➔ <b>Gramática Libras:</b> <span class="pill gloss">${c.grammatical_gloss_sequence.join(' ')}</span></div>
-              ${c.had_low_confidence_replacements ? `<div style="margin-top:3px;color:var(--warn);">💡 <b>Frase c/ Sugestão de Baixa Confiança:</b> <code>${c.suggested_corrected_sentence.join(' ')}</code></div>` : ''}
-              ${c.portuguese_sentence ? `<div style="margin-top:3px; color:var(--ok);">💬 <b>Frase em Português (Qwen3 4B):</b> "${c.portuguese_sentence}"</div>` : ''}
-              <div style="font-size:0.78rem; color:var(--accent);">Marcadores Faciais: ${c.facial_markers.join(', ')}</div>
+            <div class="closed-item">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+                <span class="badge ok">${c.context_id}</span>
+                <span style="font-size:0.75rem;color:var(--muted);">${c.close_reason}</span>
+              </div>
+              <div style="margin-top:6px;"><b>Recebido:</b> <code>${c.raw_gloss_sequence.join(' ')}</code> ➔ <b>Libras:</b> <span class="pill gloss">${c.grammatical_gloss_sequence.join(' ')}</span></div>
+              ${c.had_low_confidence_replacements ? `<div style="margin-top:4px;color:var(--warn);font-size:0.8rem;">💡 <b>Sugestão aplicada:</b> <code>${c.suggested_corrected_sentence.join(' ')}</code></div>` : ''}
+              ${c.portuguese_sentence ? `<div class="ai-quote" style="margin-top:6px;padding:7px 10px;font-size:0.86rem;"><span class="ai-quote-label">Frase em Português</span>“${c.portuguese_sentence}”</div>` : ''}
+              <div style="font-size:0.76rem; color:var(--accent); margin-top:5px;">Marcadores Faciais: ${c.facial_markers.join(', ')}</div>
             </div>
           `).join('');
         }
@@ -701,7 +1326,7 @@ INDEX_HTML = """<!DOCTYPE html>
       } finally {
         if (btn) {
           btn.disabled = false;
-          btn.innerText = "🚀 Pré-Validar e Enviar `ods.s6.synthesis.command`";
+          btn.innerText = "🚀 Traduzir e Animar Avatar";
         }
       }
     }
@@ -726,29 +1351,35 @@ INDEX_HTML = """<!DOCTYPE html>
       const rpl = data.s6_reply_payload;
       const ev = data.s6_reply_evaluation;
 
-      let corrHtml = '<span style="color:var(--ok);">✅ Todas as palavras já pertenciam ao LEXICON de 100 sinais.</span>';
+      let corrHtml = '<span style="color:var(--ok); font-weight:600;">✅ Todas as palavras pertencem ao LEXICON oficial de 100 sinais.</span>';
       if (prep.pre_validation.word_corrections && prep.pre_validation.word_corrections.length > 0) {
         corrHtml = prep.pre_validation.word_corrections.map(w => {
           const alts = w.suggestions.map(s => `${s.gloss} (${Math.round(s.score*100)}%)`).join(', ');
-          return `<div>💡 <b>Pré-Validação em A6:</b> <code>"${w.original_word}"</code> fora do léxico ➔ substituída antes do envio por <span class="pill gloss">${w.applied_gloss}</span> <small>(opções: ${alts})</small></div>`;
+          return `<div style="margin-bottom:4px;">💡 <b>Pré-Validação em A6:</b> <code>"${w.original_word}"</code> fora do léxico ➔ substituída por <span class="pill gloss">${w.applied_gloss}</span> <small style="color:var(--muted);">(opções: ${alts})</small></div>`;
         }).join('');
       }
 
       let unkHtml = '';
       if (ev.has_unknown_signs) {
         const items = Object.entries(ev.suggestions_for_unknown_signs).map(([u, sugs]) =>
-          `<div>⚠️ <b>Fallback <code>unknown_signs</code> na Reply de S6:</b> <code>"${u}"</code> ➔ Sugestões do LEXICON: ${sugs.map(s => `<span class="pill sug" onclick="document.getElementById('ptInput').value='${s.gloss}';translatePtToLibras();">${s.gloss}</span>`).join(' ')}</div>`
+          `<div>⚠️ <b>Fallback <code>unknown_signs</code> na Reply de S6:</b> <code>"${u}"</code> ➔ Sugestões: ${sugs.map(s => `<span class="pill sug" onclick="document.getElementById('ptInput').value='${s.gloss}';translatePtToLibras();">${s.gloss}</span>`).join(' ')}</div>`
         ).join('');
-        unkHtml = `<div style="margin-top:6px;">${items}</div>`;
+        unkHtml = `<div style="margin-top:8px;">${items}</div>`;
       }
 
       document.getElementById('s6ResultBox').innerHTML = `
         ${corrHtml}
-        <div style="margin-top:6px;"><b>Ordem Gramatical Enviada (<code>ods.s6.synthesis.command</code>):</b> <span class="pill gloss">${prep.s6_command_payload.glosses.join(' ➔ ')}</span></div>
-        <div style="margin-top:4px;"><b>Marcador Facial:</b> <span class="pill marker">${prep.grammar.facial_marker_applied}</span> | <b>Velocidade:</b> <code>${prep.s6_command_payload.speed_factor}x</code></div>
-        <hr style="margin:8px 0; border-color:var(--border);" />
-        <div><b>Reply de S6 (<code>ods.s6.synthesis.reply</code>):</b> Status <span class="badge ok">${rpl.status}</span> | Duração: <b>${rpl.duration_ms} ms</b> (${rpl.fps} FPS)</div>
-        <div><b>Trajetória (<code>trajectory_ref</code>):</b> <code>${rpl.trajectory_ref}</code></div>
+        <div style="margin-top:8px;"><b>Ordem Gramatical (S6):</b> <span class="pill gloss">${prep.s6_command_payload.glosses.join(' ➔ ')}</span></div>
+        <div style="margin-top:6px; display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <span><b>Marcador:</b> <span class="pill marker">${prep.grammar.facial_marker_applied}</span></span>
+          <span><b>Velocidade:</b> <code>${prep.s6_command_payload.speed_factor}x</code></span>
+        </div>
+        <hr class="divider" style="margin:10px 0;" />
+        <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; align-items:center;">
+          <span><b>Reply S6:</b> <span class="badge ok">${rpl.status}</span></span>
+          <span style="color:var(--muted); font-size:0.8rem;">Duração: <b>${rpl.duration_ms} ms</b> (${rpl.fps} FPS)</span>
+        </div>
+        <div style="margin-top:4px; font-size:0.8rem; color:var(--muted);"><b>Trajetória:</b> <code>${rpl.trajectory_ref}</code></div>
         ${unkHtml}
       `;
 
