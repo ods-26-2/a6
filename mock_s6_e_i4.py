@@ -194,8 +194,7 @@ class MockS6AndI4Service:
         out_path = self.trajectory_dir / file_id
 
         kp_dir = Path(__file__).parent / "dataset_maos" / "keypoints"
-        d_files = sorted(kp_dir.glob("d*.json")) if kp_dir.exists() else []
-        l_files = sorted(kp_dir.glob("l*.json")) if kp_dir.exists() else []
+        kp_files = sorted(kp_dir.glob("*.json")) if kp_dir.exists() else []
         aspect = 1280.0 / 720.0
 
         gloss_list = known_glosses or ["ALUNO"]
@@ -203,54 +202,51 @@ class MockS6AndI4Service:
         frames_out: List[Dict[str, Any]] = []
 
         for g_idx, gloss in enumerate(gloss_list):
-            raw_d = None
-            raw_l = None
-            if d_files:
-                d_idx = abs(hash(gloss)) % len(d_files)
+            raw_kp = None
+            if kp_files:
+                f_idx = abs(hash(gloss)) % len(kp_files)
                 try:
-                    raw_d = json.loads(d_files[d_idx].read_text(encoding="utf-8-sig"))
-                except Exception:
-                    pass
-            if l_files and (abs(hash(gloss)) % 3 == 0):
-                l_idx = abs(hash(gloss)) % len(l_files)
-                try:
-                    raw_l = json.loads(l_files[l_idx].read_text(encoding="utf-8-sig"))
+                    raw_kp = json.loads(kp_files[f_idx].read_text(encoding="utf-8-sig"))
                 except Exception:
                     pass
 
-            base_r = None
+            base_dom = None
+            base_sec = None
             maos_preview = []
-            if raw_d and raw_d.get("maos"):
-                m0 = raw_d["maos"][0]
+            if raw_kp and raw_kp.get("maos"):
+                maos_raw = raw_kp["maos"]
+                m0 = maos_raw[0]
                 kps = sorted(m0.get("keypoints", []), key=lambda k: k.get("id", 0))
                 if len(kps) >= 21:
-                    base_r = [[float(k["x"]) * aspect, float(k["y"]), float(k["z"]) * aspect] for k in kps[:21]]
-                    maos_preview.append(m0)
+                    base_dom = [[float(k["x"]) * aspect, float(k["y"]), float(k["z"]) * aspect] for k in kps[:21]]
+                    m0_copy = dict(m0)
+                    m0_copy["lado"] = "Right"
+                    maos_preview.append(m0_copy)
 
-            base_l = None
-            if raw_l and raw_l.get("maos"):
-                m1 = raw_l["maos"][0]
-                kps_l = sorted(m1.get("keypoints", []), key=lambda k: k.get("id", 0))
-                if len(kps_l) >= 21:
-                    base_l = [[float(k["x"]) * aspect, float(k["y"]), float(k["z"]) * aspect] for k in kps_l[:21]]
-                    m1_copy = dict(m1)
-                    m1_copy["lado"] = "Left"
-                    maos_preview.append(m1_copy)
+                # Somente anima a segunda mão se a captura original realmente tiver 2 mãos detectadas
+                if len(maos_raw) >= 2:
+                    m1 = maos_raw[1]
+                    kps_2 = sorted(m1.get("keypoints", []), key=lambda k: k.get("id", 0))
+                    if len(kps_2) >= 21:
+                        base_sec = [[float(k["x"]) * aspect, float(k["y"]), float(k["z"]) * aspect] for k in kps_2[:21]]
+                        m1_copy = dict(m1)
+                        m1_copy["lado"] = "Left"
+                        maos_preview.append(m1_copy)
 
-            if not base_r and self._sample_frames:
+            if not base_dom and self._sample_frames:
                 sample_idx = g_idx % len(self._sample_frames)
-                base_r = self._sample_frames[sample_idx].get("left_hand") or self._sample_frames[sample_idx].get("right_hand")
+                base_dom = self._sample_frames[sample_idx].get("right_hand") or self._sample_frames[sample_idx].get("left_hand")
 
-            if not base_r:
-                base_r = [[0.8, 0.5, 0.0] for _ in range(21)]
+            if not base_dom:
+                base_dom = [[0.8, 0.5, 0.0] for _ in range(21)]
 
             for step in range(frames_per_sign):
                 t = step / max(1, frames_per_sign - 1)
                 bob_y = -0.05 * math.sin(t * math.pi)
                 sway_x = 0.02 * math.cos(t * math.pi)
 
-                cur_r = [[p[0] + sway_x, p[1] + bob_y, p[2]] for p in base_r]
-                cur_l = [[p[0] - sway_x, p[1] + bob_y, p[2]] for p in base_l] if base_l else None
+                cur_dom = [[p[0] + sway_x, p[1] + bob_y, p[2]] for p in base_dom]
+                cur_sec = [[p[0] - sway_x, p[1] + bob_y, p[2]] for p in base_sec] if base_sec else None
 
                 cur_maos = []
                 for m in maos_preview:
@@ -262,10 +258,12 @@ class MockS6AndI4Service:
                         ]
                     })
 
+                # Com mirror=True no generate_video.py, left_hand mapeia para a mão DIREITA (dominante) do avatar,
+                # enquanto right_hand=None mantém o braço ESQUERDO relaxado ao lado do corpo.
                 frames_out.append({
                     "body": [],
-                    "left_hand": cur_r,
-                    "right_hand": cur_l,
+                    "left_hand": cur_dom,
+                    "right_hand": cur_sec,
                     "maos": cur_maos,
                     "corpo": [],
                 })

@@ -1,0 +1,63 @@
+{
+  "received_at_local": "2026-12-03T13:44:44.033678",
+  "raw_kafka_envelope": {
+    "message_id": "d0549f57-6fc0-4363-a3af-e12d4b107f42",
+    "message_type": "event",
+    "schema": "ods.i4.sign",
+    "schema_version": "1.0",
+    "producer": "I4",
+    "published_at": "2026-12-03T16:44:44.031Z",
+    "occurred_at": "2026-12-03T16:44:44.031Z",
+    "payload": {
+      "sign": "QUERER",
+      "confidence": 0.9,
+      "start_at": "2026-12-03T16:44:47.588Z",
+      "end_at": "2026-12-03T16:44:48.788Z",
+      "alternatives": [],
+      "signer_id": "signer-01"
+    },
+    "session_id": "sessao-realtime-7b7245"
+  },
+  "a6_processed_result": {
+    "recognized_sign": "QUERER",
+    "confidence": 0.9,
+    "in_lexicon": true,
+    "needs_correction_suggestion": false,
+    "status_message": "Sinal 'QUERER' reconhecido com alta confiança (0.90).",
+    "suggested_alternatives": [],
+    "sentence_context": {
+      "accumulated_glosses": [
+        "VOCE",
+        "SUCO",
+        "QUERER"
+      ],
+      "grammatical_order": [
+        "VOCE",
+        "SUCO",
+        "QUERER"
+      ],
+      "was_reordered": false,
+      "portuguese_sentence": null,
+      "qwen3_generation": {
+        "status": "AGUARDANDO_FIM_DA_FRASE",
+        "model": null,
+        "error": null
+      }
+    },
+    "context_tracking": {
+      "context_id": "frase-003",
+      "switched_to_new_context": false,
+      "previous_closed_context": null,
+      "active_glosses_in_context": [
+        "VOCE",
+        "SUCO",
+        "QUERER"
+      ],
+      "active_grammatical_order": [
+        "VOCE",
+        "SUCO",
+        "QUERER"
+      ]
+    }
+  }
+}

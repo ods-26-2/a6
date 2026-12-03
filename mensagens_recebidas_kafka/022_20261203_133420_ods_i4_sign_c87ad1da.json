@@ -1,0 +1,59 @@
+{
+  "received_at_local": "2026-12-03T13:34:20.664792",
+  "raw_kafka_envelope": {
+    "message_id": "c87ad1da-71ae-4b87-afbc-a7f18e818a91",
+    "message_type": "event",
+    "schema": "ods.i4.sign",
+    "schema_version": "1.0",
+    "producer": "I4",
+    "published_at": "2026-12-03T16:34:20.663Z",
+    "occurred_at": "2026-12-03T16:34:20.663Z",
+    "payload": {
+      "sign": "SUCO",
+      "confidence": 0.88,
+      "start_at": "2026-12-03T16:34:23.419Z",
+      "end_at": "2026-12-03T16:34:24.519Z",
+      "alternatives": [],
+      "signer_id": "signer-01"
+    },
+    "session_id": "sessao-realtime-7106ba"
+  },
+  "a6_processed_result": {
+    "recognized_sign": "SUCO",
+    "confidence": 0.88,
+    "in_lexicon": true,
+    "needs_correction_suggestion": false,
+    "status_message": "Sinal 'SUCO' reconhecido com alta confiança (0.88).",
+    "suggested_alternatives": [],
+    "sentence_context": {
+      "accumulated_glosses": [
+        "VOCE",
+        "SUCO"
+      ],
+      "grammatical_order": [
+        "VOCE",
+        "SUCO"
+      ],
+      "was_reordered": false,
+      "portuguese_sentence": null,
+      "qwen3_generation": {
+        "status": "AGUARDANDO_FIM_DA_FRASE",
+        "model": null,
+        "error": null
+      }
+    },
+    "context_tracking": {
+      "context_id": "frase-006",
+      "switched_to_new_context": false,
+      "previous_closed_context": null,
+      "active_glosses_in_context": [
+        "VOCE",
+        "SUCO"
+      ],
+      "active_grammatical_order": [
+        "VOCE",
+        "SUCO"
+      ]
+    }
+  }
+}

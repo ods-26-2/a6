@@ -1,51 +1,43 @@
 {
   "context_id": "frase-005",
-  "session_id": "web-realtime-session",
+  "session_id": "sessao-realtime-7106ba",
   "signer_id": "signer-01",
-  "close_reason": "Silêncio/inatividade de 3.5s (fim da frase detectado)",
-  "started_at": "2026-11-13T15:45:04.763Z",
-  "ended_at": "2026-11-13T15:45:05.863Z",
+  "close_reason": "Pausa longa entre sinais (5.50s >= 3.0s)",
+  "started_at": "2026-12-03T16:34:12.219Z",
+  "ended_at": "2026-12-03T16:34:16.419Z",
   "raw_gloss_sequence": [
-    "ONTEM",
-    "ESTUDAR"
+    "ALUNO",
+    "ESTUDAR",
+    "AMANHA"
   ],
   "grammatical_gloss_sequence": [
-    "ONTEM",
+    "AMANHA",
+    "ALUNO",
     "ESTUDAR"
   ],
   "suggested_corrected_sentence": [
-    "HOJE",
+    "AMANHA",
+    "ALUNO",
     "ESTUDAR"
   ],
-  "was_syntactically_reordered": false,
-  "had_low_confidence_replacements": true,
-  "portuguese_sentence": null,
+  "was_syntactically_reordered": true,
+  "had_low_confidence_replacements": false,
+  "portuguese_sentence": "Amanha, o aluno estuda.",
+  "qwen_status": "OK",
+  "qwen_error": null,
   "facial_markers": [
     "NEUTRO"
   ],
   "signs_detail": [
     {
-      "gloss": "ONTEM",
-      "category": "TEMPO",
-      "confidence": 0.56,
-      "needs_suggestion": true,
-      "top_suggestion": "HOJE",
-      "alternatives": [
-        {
-          "gloss": "HOJE",
-          "confidence": 0.35,
-          "in_lexicon": true,
-          "source": "i4_alternatives"
-        },
-        {
-          "gloss": "AMANHA",
-          "confidence": 0.09,
-          "in_lexicon": true,
-          "source": "i4_alternatives"
-        }
-      ],
-      "start_at": "2026-11-13T15:45:04.763Z",
-      "end_at": "2026-11-13T15:45:05.863Z"
+      "gloss": "ALUNO",
+      "category": "SUJEITO",
+      "confidence": 0.92,
+      "needs_suggestion": false,
+      "top_suggestion": null,
+      "alternatives": [],
+      "start_at": "2026-12-03T16:34:12.219Z",
+      "end_at": "2026-12-03T16:34:13.419Z"
     },
     {
       "gloss": "ESTUDAR",
@@ -54,8 +46,31 @@
       "needs_suggestion": false,
       "top_suggestion": null,
       "alternatives": [],
-      "start_at": "2026-11-13T15:45:04.763Z",
-      "end_at": "2026-11-13T15:45:05.863Z"
+      "start_at": "2026-12-03T16:34:13.819Z",
+      "end_at": "2026-12-03T16:34:15.019Z"
+    },
+    {
+      "gloss": "AMANHA",
+      "category": "TEMPO",
+      "confidence": 0.52,
+      "needs_suggestion": false,
+      "top_suggestion": "HOJE",
+      "alternatives": [
+        {
+          "gloss": "HOJE",
+          "confidence": 0.38,
+          "in_lexicon": true,
+          "source": "i4_alternatives"
+        },
+        {
+          "gloss": "AMANHA",
+          "confidence": 0.1,
+          "in_lexicon": true,
+          "source": "i4_alternatives"
+        }
+      ],
+      "start_at": "2026-12-03T16:34:15.319Z",
+      "end_at": "2026-12-03T16:34:16.419Z"
     }
   ]
 }

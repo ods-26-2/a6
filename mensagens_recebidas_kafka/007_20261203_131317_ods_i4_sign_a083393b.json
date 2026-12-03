@@ -1,0 +1,63 @@
+{
+  "received_at_local": "2026-12-03T13:13:17.174251",
+  "raw_kafka_envelope": {
+    "message_id": "a083393b-50a1-4aeb-9542-8ee94c0c31b4",
+    "message_type": "event",
+    "schema": "ods.i4.sign",
+    "schema_version": "1.0",
+    "producer": "I4",
+    "published_at": "2026-12-03T16:13:13.627Z",
+    "occurred_at": "2026-12-03T16:13:13.627Z",
+    "payload": {
+      "sign": "QUERER",
+      "confidence": 0.9,
+      "start_at": "2026-12-03T16:13:00.786Z",
+      "end_at": "2026-12-03T16:13:01.986Z",
+      "alternatives": [],
+      "signer_id": "signer-01"
+    },
+    "session_id": "sessao-realtime-ea446e"
+  },
+  "a6_processed_result": {
+    "recognized_sign": "QUERER",
+    "confidence": 0.9,
+    "in_lexicon": true,
+    "needs_correction_suggestion": false,
+    "status_message": "Sinal 'QUERER' reconhecido com alta confiança (0.90).",
+    "suggested_alternatives": [],
+    "sentence_context": {
+      "accumulated_glosses": [
+        "VOCE",
+        "SUCO",
+        "QUERER"
+      ],
+      "grammatical_order": [
+        "VOCE",
+        "SUCO",
+        "QUERER"
+      ],
+      "was_reordered": false,
+      "portuguese_sentence": "Voce quer suco.",
+      "qwen3_generation": {
+        "status": "OK",
+        "model": "qwen3:4b",
+        "error": null
+      }
+    },
+    "context_tracking": {
+      "context_id": "frase-002",
+      "switched_to_new_context": false,
+      "previous_closed_context": null,
+      "active_glosses_in_context": [
+        "VOCE",
+        "SUCO",
+        "QUERER"
+      ],
+      "active_grammatical_order": [
+        "VOCE",
+        "SUCO",
+        "QUERER"
+      ]
+    }
+  }
+}

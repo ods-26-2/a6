@@ -1,0 +1,130 @@
+{
+  "received_at_local": "2026-12-03T13:34:20.061603",
+  "raw_kafka_envelope": {
+    "message_id": "1087eea7-4d53-4bad-96bd-a4d2fa282c78",
+    "message_type": "event",
+    "schema": "ods.i4.sign",
+    "schema_version": "1.0",
+    "producer": "I4",
+    "published_at": "2026-12-03T16:34:20.058Z",
+    "occurred_at": "2026-12-03T16:34:20.058Z",
+    "payload": {
+      "sign": "VOCE",
+      "confidence": 0.94,
+      "start_at": "2026-12-03T16:34:21.919Z",
+      "end_at": "2026-12-03T16:34:23.019Z",
+      "alternatives": [],
+      "signer_id": "signer-01"
+    },
+    "session_id": "sessao-realtime-7106ba"
+  },
+  "a6_processed_result": {
+    "recognized_sign": "VOCE",
+    "confidence": 0.94,
+    "in_lexicon": true,
+    "needs_correction_suggestion": false,
+    "status_message": "Sinal 'VOCE' reconhecido com alta confiança (0.94).",
+    "suggested_alternatives": [],
+    "sentence_context": {
+      "accumulated_glosses": [
+        "VOCE"
+      ],
+      "grammatical_order": [
+        "VOCE"
+      ],
+      "was_reordered": false,
+      "portuguese_sentence": null,
+      "qwen3_generation": {
+        "status": "AGUARDANDO_FIM_DA_FRASE",
+        "model": null,
+        "error": null
+      }
+    },
+    "context_tracking": {
+      "context_id": "frase-006",
+      "switched_to_new_context": true,
+      "previous_closed_context": {
+        "context_id": "frase-005",
+        "session_id": "sessao-realtime-7106ba",
+        "signer_id": "signer-01",
+        "close_reason": "Pausa longa entre sinais (5.50s >= 3.0s)",
+        "started_at": "2026-12-03T16:34:12.219Z",
+        "ended_at": "2026-12-03T16:34:16.419Z",
+        "raw_gloss_sequence": [
+          "ALUNO",
+          "ESTUDAR",
+          "AMANHA"
+        ],
+        "grammatical_gloss_sequence": [
+          "AMANHA",
+          "ALUNO",
+          "ESTUDAR"
+        ],
+        "suggested_corrected_sentence": [
+          "AMANHA",
+          "ALUNO",
+          "ESTUDAR"
+        ],
+        "was_syntactically_reordered": true,
+        "had_low_confidence_replacements": false,
+        "portuguese_sentence": "Amanha, o aluno estuda.",
+        "qwen_status": "OK",
+        "qwen_error": null,
+        "facial_markers": [
+          "NEUTRO"
+        ],
+        "signs_detail": [
+          {
+            "gloss": "ALUNO",
+            "category": "SUJEITO",
+            "confidence": 0.92,
+            "needs_suggestion": false,
+            "top_suggestion": null,
+            "alternatives": [],
+            "start_at": "2026-12-03T16:34:12.219Z",
+            "end_at": "2026-12-03T16:34:13.419Z"
+          },
+          {
+            "gloss": "ESTUDAR",
+            "category": "VERBO",
+            "confidence": 0.89,
+            "needs_suggestion": false,
+            "top_suggestion": null,
+            "alternatives": [],
+            "start_at": "2026-12-03T16:34:13.819Z",
+            "end_at": "2026-12-03T16:34:15.019Z"
+          },
+          {
+            "gloss": "AMANHA",
+            "category": "TEMPO",
+            "confidence": 0.52,
+            "needs_suggestion": false,
+            "top_suggestion": "HOJE",
+            "alternatives": [
+              {
+                "gloss": "HOJE",
+                "confidence": 0.38,
+                "in_lexicon": true,
+                "source": "i4_alternatives"
+              },
+              {
+                "gloss": "AMANHA",
+                "confidence": 0.1,
+                "in_lexicon": true,
+                "source": "i4_alternatives"
+              }
+            ],
+            "start_at": "2026-12-03T16:34:15.319Z",
+            "end_at": "2026-12-03T16:34:16.419Z"
+          }
+        ]
+      },
+      "active_glosses_in_context": [
+        "VOCE"
+      ],
+      "active_grammatical_order": [
+        "VOCE"
+      ]
+    }
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "context_id": "frase-006",
+  "session_id": "sessao-realtime-7106ba",
+  "signer_id": "signer-01",
+  "close_reason": "Silêncio/inatividade de 3.5s (fim da frase detectado)",
+  "started_at": "2026-12-03T16:34:21.919Z",
+  "ended_at": "2026-12-03T16:34:26.019Z",
+  "raw_gloss_sequence": [
+    "VOCE",
+    "SUCO",
+    "QUERER"
+  ],
+  "grammatical_gloss_sequence": [
+    "VOCE",
+    "SUCO",
+    "QUERER"
+  ],
+  "suggested_corrected_sentence": [
+    "VOCE",
+    "SUCO",
+    "QUERER"
+  ],
+  "was_syntactically_reordered": false,
+  "had_low_confidence_replacements": false,
+  "portuguese_sentence": "Você quer suco?",
+  "qwen_status": "OK",
+  "qwen_error": null,
+  "facial_markers": [
+    "INTERROGATIVA_SN"
+  ],
+  "signs_detail": [
+    {
+      "gloss": "VOCE",
+      "category": "SUJEITO",
+      "confidence": 0.94,
+      "needs_suggestion": false,
+      "top_suggestion": null,
+      "alternatives": [],
+      "start_at": "2026-12-03T16:34:21.919Z",
+      "end_at": "2026-12-03T16:34:23.019Z"
+    },
+    {
+      "gloss": "SUCO",
+      "category": "OBJETO",
+      "confidence": 0.88,
+      "needs_suggestion": false,
+      "top_suggestion": null,
+      "alternatives": [],
+      "start_at": "2026-12-03T16:34:23.419Z",
+      "end_at": "2026-12-03T16:34:24.519Z"
+    },
+    {
+      "gloss": "QUERER",
+      "category": "VERBO",
+      "confidence": 0.9,
+      "needs_suggestion": false,
+      "top_suggestion": null,
+      "alternatives": [],
+      "start_at": "2026-12-03T16:34:24.819Z",
+      "end_at": "2026-12-03T16:34:26.019Z"
+    }
+  ]
+}

@@ -1,22 +1,30 @@
 {
   "context_id": "frase-002",
-  "session_id": "web-realtime-session",
+  "session_id": "sessao-realtime-7b7245",
   "signer_id": "signer-01",
-  "close_reason": "Silêncio/inatividade de 3.5s (fim da frase detectado)",
-  "started_at": "2026-11-18T13:38:14.738Z",
-  "ended_at": "2026-11-18T13:38:15.838Z",
+  "close_reason": "Pausa longa entre sinais (5.50s >= 3.0s)",
+  "started_at": "2026-12-03T16:44:34.988Z",
+  "ended_at": "2026-12-03T16:44:39.188Z",
   "raw_gloss_sequence": [
-    "ALUNO"
+    "ALUNO",
+    "ESTUDAR",
+    "ONTEM"
   ],
   "grammatical_gloss_sequence": [
-    "ALUNO"
+    "ONTEM",
+    "ALUNO",
+    "ESTUDAR"
   ],
   "suggested_corrected_sentence": [
-    "ALUNO"
+    "ONTEM",
+    "ALUNO",
+    "ESTUDAR"
   ],
-  "was_syntactically_reordered": false,
+  "was_syntactically_reordered": true,
   "had_low_confidence_replacements": false,
-  "portuguese_sentence": "O aluno.",
+  "portuguese_sentence": "Ontem, o aluno estudou.",
+  "qwen_status": "OK",
+  "qwen_error": null,
   "facial_markers": [
     "NEUTRO"
   ],
@@ -28,8 +36,41 @@
       "needs_suggestion": false,
       "top_suggestion": null,
       "alternatives": [],
-      "start_at": "2026-11-18T13:38:14.738Z",
-      "end_at": "2026-11-18T13:38:15.838Z"
+      "start_at": "2026-12-03T16:44:34.988Z",
+      "end_at": "2026-12-03T16:44:36.188Z"
+    },
+    {
+      "gloss": "ESTUDAR",
+      "category": "VERBO",
+      "confidence": 0.89,
+      "needs_suggestion": false,
+      "top_suggestion": null,
+      "alternatives": [],
+      "start_at": "2026-12-03T16:44:36.588Z",
+      "end_at": "2026-12-03T16:44:37.788Z"
+    },
+    {
+      "gloss": "ONTEM",
+      "category": "TEMPO",
+      "confidence": 0.52,
+      "needs_suggestion": false,
+      "top_suggestion": "HOJE",
+      "alternatives": [
+        {
+          "gloss": "HOJE",
+          "confidence": 0.38,
+          "in_lexicon": true,
+          "source": "i4_alternatives"
+        },
+        {
+          "gloss": "AMANHA",
+          "confidence": 0.1,
+          "in_lexicon": true,
+          "source": "i4_alternatives"
+        }
+      ],
+      "start_at": "2026-12-03T16:44:38.088Z",
+      "end_at": "2026-12-03T16:44:39.188Z"
     }
   ]
 }

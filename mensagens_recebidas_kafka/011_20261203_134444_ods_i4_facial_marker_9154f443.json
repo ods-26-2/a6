@@ -1,0 +1,25 @@
+{
+  "received_at_local": "2026-12-03T13:44:44.036176",
+  "raw_kafka_envelope": {
+    "message_id": "9154f443-de9e-4f49-a80c-a5c83f830b0b",
+    "message_type": "event",
+    "schema": "ods.i4.facial_marker",
+    "schema_version": "1.0",
+    "producer": "I4",
+    "published_at": "2026-12-03T16:44:44.034Z",
+    "occurred_at": "2026-12-03T16:44:44.034Z",
+    "payload": {
+      "marker": "INTERROGATIVA_SN",
+      "confidence": 0.86,
+      "start_at": "2026-12-03T16:44:44.688Z",
+      "end_at": "2026-12-03T16:44:48.788Z"
+    },
+    "session_id": "sessao-realtime-7b7245"
+  },
+  "a6_processed_result": {
+    "marker": "INTERROGATIVA_SN",
+    "confidence": 0.86,
+    "start_at": "2026-12-03T16:44:44.688Z",
+    "end_at": "2026-12-03T16:44:48.788Z"
+  }
+}

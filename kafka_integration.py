@@ -20,11 +20,12 @@ import json
 import logging
 import os
 import signal
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 try:
     from confluent_kafka import Consumer, KafkaError, Producer
@@ -48,6 +49,7 @@ DEFAULT_GROUP_ID = "A6-libras-correcao"
 PRODUCER_ID = "A6"
 SCHEMA_VERSION = "1.0"
 
+TOPIC_SESSION_STARTED = "ods.session.started"
 TOPIC_I4_SIGN = "ods.i4.sign"
 TOPIC_I4_FACIAL_MARKER = "ods.i4.facial_marker"
 TOPIC_I4_CAPTURE_CMD = "ods.i4.lexicon_capture.command"
@@ -145,6 +147,8 @@ class SentenceContextAggregator:
         pipeline: LibrasCorrectionPipeline,
         pause_threshold_sec: float = 3.0,
         realtime_idle_timeout_sec: float = 3.5,
+        async_qwen: bool = False,
+        on_closed_updated: Optional[Callable[[Dict[str, Any]], None]] = None,
     ):
         """
         :param pause_threshold_sec: Se `start_at` do novo sinal menos `end_at` do anterior
@@ -155,6 +159,8 @@ class SentenceContextAggregator:
         self.pipeline = pipeline
         self.pause_threshold_sec = pause_threshold_sec
         self.realtime_idle_timeout_sec = realtime_idle_timeout_sec
+        self.async_qwen = async_qwen
+        self.on_closed_updated = on_closed_updated
 
         # Estado do contexto aberto por session_id
         self.active_contexts: Dict[str, Dict[str, Any]] = {}
@@ -288,8 +294,58 @@ class SentenceContextAggregator:
         ctx["facial_markers"].append(marker_payload.get("marker", "NEUTRO"))
         ctx["last_wallclock_time"] = time.time()
 
+    def generate_qwen_for_closed_sentence(self, closed_summary: Dict[str, Any]) -> Optional[str]:
+        """Gera a frase natural em português com o Qwen3 SOMENTE quando a frase está completa (contexto fechado)."""
+        glosses_for_qwen = list(closed_summary.get("grammatical_gloss_sequence") or closed_summary.get("raw_gloss_sequence") or [])
+        if not glosses_for_qwen:
+            closed_summary["qwen_status"] = "VAZIO"
+            return None
+
+        facial_markers = closed_summary.get("facial_markers") or []
+        marker_ctx = self.pipeline.build_facial_marker_context(facial_markers)
+        cid = closed_summary.get("context_id", "frase")
+        try:
+            frase = self.pipeline.generate_portuguese_sentence(
+                glosses=glosses_for_qwen,
+                context=marker_ctx,
+            )
+            closed_summary["portuguese_sentence"] = frase
+            closed_summary["qwen_status"] = "OK"
+            closed_summary["qwen_error"] = None
+            print(f"\n[QWEN3] Frase completa em português ({cid}):", flush=True)
+            print(frase, flush=True)
+            print(f"[QWEN3] Glosas da frase fechada: {' '.join(glosses_for_qwen)} | Marcadores: {facial_markers}\n", flush=True)
+            return frase
+        except (RuntimeError, ValueError) as exc:
+            closed_summary["qwen_status"] = "ERRO"
+            closed_summary["qwen_error"] = str(exc)
+            print(f"\n[QWEN3] Erro ao gerar frase fechada ({cid}): {exc}\n", flush=True)
+            return None
+
+    def trigger_qwen_for_closed_sentence(self, closed_summary: Dict[str, Any]):
+        """Dispara a geração Qwen3 para uma frase fechada (síncrona ou em thread de background)."""
+        if self.async_qwen:
+            closed_summary["qwen_status"] = "GERANDO"
+
+            def _worker():
+                self.generate_qwen_for_closed_sentence(closed_summary)
+                if self.on_closed_updated:
+                    try:
+                        self.on_closed_updated(closed_summary)
+                    except Exception:
+                        pass
+
+            threading.Thread(target=_worker, daemon=True).start()
+        else:
+            self.generate_qwen_for_closed_sentence(closed_summary)
+            if self.on_closed_updated:
+                try:
+                    self.on_closed_updated(closed_summary)
+                except Exception:
+                    pass
+
     def close_context(self, session_id: str, close_reason: str) -> Optional[Dict[str, Any]]:
-        """Fecha a frase acumulada na sessão, aplica a sintaxe e gera a sugestão da frase completa."""
+        """Fecha a frase acumulada na sessão, aplica a sintaxe e gera a frase em português completa via Qwen3."""
         ctx = self.active_contexts.pop(session_id, None)
         if not ctx or not ctx["glosses"]:
             return None
@@ -304,7 +360,7 @@ class SentenceContextAggregator:
         ]
         reordered_suggested, _ = self.pipeline.reorganize_syntax(glosses_with_suggestions)
 
-        closed_summary = {
+        closed_summary: Dict[str, Any] = {
             "context_id": ctx["context_id"],
             "session_id": session_id,
             "signer_id": ctx["signer_id"],
@@ -316,19 +372,25 @@ class SentenceContextAggregator:
             "suggested_corrected_sentence": reordered_suggested,
             "was_syntactically_reordered": was_reordered,
             "had_low_confidence_replacements": raw_glosses != glosses_with_suggestions,
-            "portuguese_sentence": ctx.get("last_portuguese_sentence"),
+            "portuguese_sentence": None,
+            "qwen_status": "PENDENTE",
+            "qwen_error": None,
             "facial_markers": ctx["facial_markers"] or ["NEUTRO"],
             "signs_detail": ctx["signs_detail"],
         }
         self.closed_sentences.append(closed_summary)
+        self.trigger_qwen_for_closed_sentence(closed_summary)
         return closed_summary
 
-    def flush_idle_contexts(self) -> List[Dict[str, Any]]:
+    def flush_idle_contexts(self, blocked_context_ids: Optional[set[str]] = None) -> List[Dict[str, Any]]:
         """Verifica se alguma sessão ficou em silêncio além do timeout e fecha a frase."""
         now = time.time()
+        blocked = blocked_context_ids or set()
         expired_sessions = [
             sid for sid, ctx in self.active_contexts.items()
-            if ctx["glosses"] and (now - ctx["last_wallclock_time"]) >= self.realtime_idle_timeout_sec
+            if ctx["glosses"]
+            and ctx["context_id"] not in blocked
+            and (now - ctx["last_wallclock_time"]) >= self.realtime_idle_timeout_sec
         ]
         closed = []
         for sid in expired_sessions:
@@ -353,24 +415,46 @@ class LibrasCorrectionKafkaWorker:
         save_dir: Optional[str | Path] = None,
         pause_threshold_sec: float = 3.0,
         realtime_idle_timeout_sec: float = 3.5,
+        async_qwen: bool = False,
     ):
         self.bootstrap = bootstrap_servers or get_bootstrap_servers()
         self.group_id = group_id
         self.pipeline = pipeline or LibrasCorrectionPipeline()
-        self.aggregator = SentenceContextAggregator(
-            self.pipeline,
-            pause_threshold_sec=pause_threshold_sec,
-            realtime_idle_timeout_sec=realtime_idle_timeout_sec,
-        )
 
         self.save_dir = Path(save_dir) if save_dir else (Path(__file__).parent / "mensagens_recebidas_kafka")
         self.save_dir.mkdir(parents=True, exist_ok=True)
         self._msg_counter = 0
 
+        self.aggregator = SentenceContextAggregator(
+            self.pipeline,
+            pause_threshold_sec=pause_threshold_sec,
+            realtime_idle_timeout_sec=realtime_idle_timeout_sec,
+            async_qwen=async_qwen,
+            on_closed_updated=self._atualizar_arquivo_frase_fechada,
+        )
+
         self._running = False
         self._consumer: Optional[Consumer] = None
         self._producer: Optional[Producer] = None
         self._seen_message_ids: set[str] = set()
+        self.current_session: Optional[Dict[str, Any]] = None
+        self.pending_suggestions: List[Dict[str, Any]] = []
+
+    def get_pending_context_ids(self) -> set[str]:
+        return {
+            s["context_id"]
+            for s in self.pending_suggestions
+            if s.get("status") == "pending" and s.get("context_id")
+        }
+
+    def _atualizar_arquivo_frase_fechada(self, closed_sentence: Dict[str, Any]) -> Path:
+        cid = closed_sentence["context_id"]
+        arquivo_frase = self.save_dir / f"FRASE_FECHADA_{cid}.json"
+        arquivo_frase.write_text(
+            json.dumps(closed_sentence, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        return arquivo_frase
 
     def _salvar_mensagem_recebida(
         self,
@@ -444,7 +528,13 @@ class LibrasCorrectionKafkaWorker:
             "linger.ms": 20,
         })
 
-        topics = [TOPIC_I4_SIGN, TOPIC_I4_FACIAL_MARKER, TOPIC_S6_SYNTHESIS_RPL, TOPIC_I4_CAPTURE_RPL]
+        topics = [
+            TOPIC_SESSION_STARTED,
+            TOPIC_I4_SIGN,
+            TOPIC_I4_FACIAL_MARKER,
+            TOPIC_S6_SYNTHESIS_RPL,
+            TOPIC_I4_CAPTURE_RPL,
+        ]
         self._consumer.subscribe(topics)
         log.info("A6 inscrito nos tópicos: %s", topics)
 
@@ -530,13 +620,36 @@ class LibrasCorrectionKafkaWorker:
         session_id = evento.get("session_id", "default_session")
 
         # ---------------------------------------------------------------------
+        # CASO 0: Sessão iniciada (`ods.session.started`) p/ sincronismo do vídeo
+        # ---------------------------------------------------------------------
+        if schema == TOPIC_SESSION_STARTED:
+            started_at = payload.get("started_at") or evento.get("occurred_at") or evento.get("published_at") or utc_iso()
+            published_at = evento.get("published_at") or payload.get("published_at") or started_at
+            self.current_session = {
+                "session_id": session_id,
+                "started_at": started_at,
+                "published_at": published_at,
+            }
+            log.info(
+                "[SESSÃO INICIADA] `ods.session.started` | session_id=%s | published_at=%s",
+                session_id,
+                published_at,
+            )
+            self._salvar_mensagem_recebida(evento, self.current_session)
+            return {"schema": TOPIC_SESSION_STARTED, "sessao": self.current_session}
+
+        # ---------------------------------------------------------------------
         # CASO A: Evento `ods.i4.sign` vindo de I4 em tempo real
         # ---------------------------------------------------------------------
         if schema == TOPIC_I4_SIGN:
-            # Avalia o sinal isolado (confiança + alternativas)
+            # Avalia o sinal isolado (confiança + alternativas) SEM chamar Qwen3 ainda (só ao fechar a frase!)
             current_ctx = self.aggregator.active_contexts.get(session_id)
             history_before = list(current_ctx["glosses"]) if current_ctx else []
-            result = self.pipeline.evaluate_incoming_i4_sign(payload, session_history=history_before)
+            result = self.pipeline.evaluate_incoming_i4_sign(
+                payload,
+                session_history=history_before,
+                generate_sentence=False,
+            )
 
             # Passa para o Agregador de Contexto decidir se continua na mesma frase ou abre nova!
             closed_prev, active_ctx = self.aggregator.add_sign(session_id, payload, result)
@@ -544,8 +657,11 @@ class LibrasCorrectionKafkaWorker:
             if closed_prev is not None:
                 self._salvar_frase_fechada(closed_prev)
 
-            # Atualiza o contexto da frase no resultado para salvar junto no JSON
-            reordered_now, _ = self.pipeline.reorganize_syntax(active_ctx["glosses"])
+            # Alinha os metadados de contexto para refletirem estritamente o contexto aberto atual
+            reordered_now, was_reordered_now = self.pipeline.reorganize_syntax(active_ctx["glosses"])
+            result["sentence_context"]["accumulated_glosses"] = list(active_ctx["glosses"])
+            result["sentence_context"]["grammatical_order"] = reordered_now
+            result["sentence_context"]["was_reordered"] = was_reordered_now
             result["context_tracking"] = {
                 "context_id": active_ctx["context_id"],
                 "switched_to_new_context": closed_prev is not None,
@@ -561,6 +677,22 @@ class LibrasCorrectionKafkaWorker:
                 alts = [f"{a['gloss']} ({a['confidence']:.2f})" for a in result["suggested_alternatives"]]
                 log.info(" [SUGESTÃO DE PALAVRAS] Confiança baixa! Alternativas p/ '%s': %s",
                          result["recognized_sign"], alts)
+                suggestion_entry = {
+                    "id": str(uuid.uuid4())[:8],
+                    "context_id": active_ctx["context_id"],
+                    "session_id": session_id,
+                    "sign_index": len(active_ctx["signs_detail"]) - 1,
+                    "original_gloss": result["recognized_sign"],
+                    "confidence": result["confidence"],
+                    "in_lexicon": result["in_lexicon"],
+                    "alternatives": result["suggested_alternatives"],
+                    "status": "pending",
+                    "chosen_gloss": None,
+                    "created_at": utc_iso(),
+                }
+                self.pending_suggestions.append(suggestion_entry)
+                self.pending_suggestions = self.pending_suggestions[-30:]
+                result["suggestion_id"] = suggestion_entry["id"]
             self._salvar_mensagem_recebida(evento, result)
             return result
 
@@ -607,7 +739,7 @@ class LibrasCorrectionKafkaWorker:
                 msg = self._consumer.poll(1.0)
                 if msg is None:
                     # Verifica se alguma frase aberta já terminou por silêncio do sinalizador
-                    for closed in self.aggregator.flush_idle_contexts():
+                    for closed in self.aggregator.flush_idle_contexts(self.get_pending_context_ids()):
                         self._salvar_frase_fechada(closed)
                     continue
                 if msg.error():
@@ -616,7 +748,7 @@ class LibrasCorrectionKafkaWorker:
                     continue
                 self.process_message(msg.value())
                 # Checa timeouts também entre mensagens
-                for closed in self.aggregator.flush_idle_contexts():
+                for closed in self.aggregator.flush_idle_contexts(self.get_pending_context_ids()):
                     self._salvar_frase_fechada(closed)
         finally:
             # Ao encerrar, fecha qualquer frase que estivesse em aberto

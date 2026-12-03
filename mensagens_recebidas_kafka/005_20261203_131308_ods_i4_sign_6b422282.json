@@ -1,0 +1,134 @@
+{
+  "received_at_local": "2026-12-03T13:13:08.805393",
+  "raw_kafka_envelope": {
+    "message_id": "6b422282-8cf5-4d17-abe3-4d9648d36ca6",
+    "message_type": "event",
+    "schema": "ods.i4.sign",
+    "schema_version": "1.0",
+    "producer": "I4",
+    "published_at": "2026-12-03T16:13:05.147Z",
+    "occurred_at": "2026-12-03T16:13:05.147Z",
+    "payload": {
+      "sign": "VOCE",
+      "confidence": 0.94,
+      "start_at": "2026-12-03T16:12:57.886Z",
+      "end_at": "2026-12-03T16:12:58.986Z",
+      "alternatives": [],
+      "signer_id": "signer-01"
+    },
+    "session_id": "sessao-realtime-ea446e"
+  },
+  "a6_processed_result": {
+    "recognized_sign": "VOCE",
+    "confidence": 0.94,
+    "in_lexicon": true,
+    "needs_correction_suggestion": false,
+    "status_message": "Sinal 'VOCE' reconhecido com alta confiança (0.94).",
+    "suggested_alternatives": [],
+    "sentence_context": {
+      "accumulated_glosses": [
+        "ALUNO",
+        "ESTUDAR",
+        "ONTEM",
+        "VOCE"
+      ],
+      "grammatical_order": [
+        "ONTEM",
+        "ALUNO",
+        "VOCE",
+        "ESTUDAR"
+      ],
+      "was_reordered": true,
+      "portuguese_sentence": "Ontem, voce estudou.",
+      "qwen3_generation": {
+        "status": "OK",
+        "model": "qwen3:4b",
+        "error": null
+      }
+    },
+    "context_tracking": {
+      "context_id": "frase-002",
+      "switched_to_new_context": true,
+      "previous_closed_context": {
+        "context_id": "frase-001",
+        "session_id": "sessao-realtime-ea446e",
+        "signer_id": "signer-01",
+        "close_reason": "Pausa longa entre sinais (5.50s >= 3.0s)",
+        "started_at": "2026-12-03T16:12:48.186Z",
+        "ended_at": "2026-12-03T16:12:52.386Z",
+        "raw_gloss_sequence": [
+          "ALUNO",
+          "ESTUDAR",
+          "ONTEM"
+        ],
+        "grammatical_gloss_sequence": [
+          "ONTEM",
+          "ALUNO",
+          "ESTUDAR"
+        ],
+        "suggested_corrected_sentence": [
+          "HOJE",
+          "ALUNO",
+          "ESTUDAR"
+        ],
+        "was_syntactically_reordered": true,
+        "had_low_confidence_replacements": true,
+        "portuguese_sentence": "Ontem, o aluno estudou.",
+        "facial_markers": [
+          "NEUTRO"
+        ],
+        "signs_detail": [
+          {
+            "gloss": "ALUNO",
+            "category": "SUJEITO",
+            "confidence": 0.92,
+            "needs_suggestion": false,
+            "top_suggestion": null,
+            "alternatives": [],
+            "start_at": "2026-12-03T16:12:48.186Z",
+            "end_at": "2026-12-03T16:12:49.386Z"
+          },
+          {
+            "gloss": "ESTUDAR",
+            "category": "VERBO",
+            "confidence": 0.89,
+            "needs_suggestion": false,
+            "top_suggestion": null,
+            "alternatives": [],
+            "start_at": "2026-12-03T16:12:49.786Z",
+            "end_at": "2026-12-03T16:12:50.986Z"
+          },
+          {
+            "gloss": "ONTEM",
+            "category": "TEMPO",
+            "confidence": 0.52,
+            "needs_suggestion": true,
+            "top_suggestion": "HOJE",
+            "alternatives": [
+              {
+                "gloss": "HOJE",
+                "confidence": 0.38,
+                "in_lexicon": true,
+                "source": "i4_alternatives"
+              },
+              {
+                "gloss": "AMANHA",
+                "confidence": 0.1,
+                "in_lexicon": true,
+                "source": "i4_alternatives"
+              }
+            ],
+            "start_at": "2026-12-03T16:12:51.286Z",
+            "end_at": "2026-12-03T16:12:52.386Z"
+          }
+        ]
+      },
+      "active_glosses_in_context": [
+        "VOCE"
+      ],
+      "active_grammatical_order": [
+        "VOCE"
+      ]
+    }
+  }
+}

@@ -1077,6 +1077,25 @@ class LibrasCorrectionPipeline:
             return result
 
 
+    @staticmethod
+    def build_facial_marker_context(facial_markers: Optional[List[str]]) -> Optional[str]:
+        """Monta pista contextual a partir dos marcadores faciais para o Qwen3 pontuar/conjugar com sentido."""
+        if not facial_markers:
+            return None
+        non_neutral = [m for m in facial_markers if m and m != "NEUTRO"]
+        if not non_neutral:
+            return None
+        hints = []
+        if "INTERROGATIVA_SN" in non_neutral or "INTERROGATIVA_QU" in non_neutral:
+            hints.append("A frase é uma pergunta (interrogativa, use ponto de interrogação '?').")
+        if "NEGACAO" in non_neutral:
+            hints.append("A frase possui sentido negativo (negação).")
+        if "INTENSIDADE" in non_neutral:
+            hints.append("A ação ou característica tem ênfase/intensidade.")
+        if "AFIRMACAO" in non_neutral:
+            hints.append("A frase é afirmativa.")
+        return " ".join(hints) if hints else None
+
     def evaluate_incoming_i4_sign(
 
         self,
@@ -1084,6 +1103,8 @@ class LibrasCorrectionPipeline:
         payload: Dict[str, Any],
 
         session_history: Optional[List[str]] = None,
+
+        generate_sentence: bool = False,
 
     ) -> Dict[str, Any]:
 
@@ -1173,23 +1194,23 @@ class LibrasCorrectionPipeline:
         additional_context = payload.get("contexto") or payload.get("context")
         qwen_error: Optional[str] = None
         portuguese_sentence: Optional[str] = None
-        try:
-            portuguese_sentence = self.generate_portuguese_sentence(
-                glosses=history,
-                context=str(additional_context) if additional_context else None,
-            )
-            qwen_status = "OK"
+        if generate_sentence:
+            try:
+                portuguese_sentence = self.generate_portuguese_sentence(
+                    glosses=history,
+                    context=str(additional_context) if additional_context else None,
+                )
+                qwen_status = "OK"
 
-            # Exibe a frase gerada no stdout do processo que executa o servidor.
-            # Com isso, ela aparece no terminal local e também nos logs do Cloud Run.
-            print("\n[QWEN3] Frase em português:", flush=True)
-            print(portuguese_sentence, flush=True)
-            print(f"[QWEN3] Glosas utilizadas: {' '.join(history)}\n", flush=True)
-        except (RuntimeError, ValueError) as exc:
-            # A falha do serviço de IA não interrompe o processamento do evento I4.
-            qwen_status = "ERRO"
-            qwen_error = str(exc)
-            print(f"\n[QWEN3] Erro ao gerar frase: {qwen_error}\n", flush=True)
+                print("\n[QWEN3] Frase em português:", flush=True)
+                print(portuguese_sentence, flush=True)
+                print(f"[QWEN3] Glosas utilizadas: {' '.join(history)}\n", flush=True)
+            except (RuntimeError, ValueError) as exc:
+                qwen_status = "ERRO"
+                qwen_error = str(exc)
+                print(f"\n[QWEN3] Erro ao gerar frase: {qwen_error}\n", flush=True)
+        else:
+            qwen_status = "AGUARDANDO_FIM_DA_FRASE"
 
 
 

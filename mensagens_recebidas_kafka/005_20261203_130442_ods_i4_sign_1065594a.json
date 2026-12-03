@@ -1,0 +1,57 @@
+{
+  "received_at_local": "2026-12-03T13:04:42.247592",
+  "raw_kafka_envelope": {
+    "message_id": "1065594a-755c-41ed-bc53-57e5369be7db",
+    "message_type": "event",
+    "schema": "ods.i4.sign",
+    "schema_version": "1.0",
+    "producer": "I4",
+    "published_at": "2026-12-03T16:03:59.094Z",
+    "occurred_at": "2026-12-03T16:03:59.094Z",
+    "payload": {
+      "sign": "ALUNO",
+      "confidence": 0.92,
+      "start_at": "2026-12-03T16:03:59.494Z",
+      "end_at": "2026-12-03T16:04:00.594Z",
+      "alternatives": [],
+      "signer_id": "signer-01"
+    },
+    "session_id": "web-realtime-session"
+  },
+  "a6_processed_result": {
+    "recognized_sign": "ALUNO",
+    "confidence": 0.92,
+    "in_lexicon": true,
+    "needs_correction_suggestion": false,
+    "status_message": "Sinal 'ALUNO' reconhecido com alta confiança (0.92).",
+    "suggested_alternatives": [],
+    "sentence_context": {
+      "accumulated_glosses": [
+        "ALUNO"
+      ],
+      "grammatical_order": [
+        "ALUNO"
+      ],
+      "was_reordered": false,
+      "portuguese_sentence": "O aluno.",
+      "qwen3_generation": {
+        "status": "OK",
+        "model": "qwen3:4b",
+        "error": null
+      }
+    },
+    "context_tracking": {
+      "context_id": "frase-003",
+      "switched_to_new_context": false,
+      "previous_closed_context": null,
+      "active_glosses_in_context": [
+        "VOCE",
+        "ALUNO"
+      ],
+      "active_grammatical_order": [
+        "VOCE",
+        "ALUNO"
+      ]
+    }
+  }
+}

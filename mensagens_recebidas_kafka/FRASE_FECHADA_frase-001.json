@@ -3,15 +3,15 @@
   "session_id": "web-realtime-session",
   "signer_id": "signer-01",
   "close_reason": "Silêncio/inatividade de 3.5s (fim da frase detectado)",
-  "started_at": "2026-11-18T13:37:40.631Z",
-  "ended_at": "2026-11-18T13:37:43.544Z",
+  "started_at": "2026-12-03T16:44:09.325Z",
+  "ended_at": "2026-12-03T16:44:13.425Z",
   "raw_gloss_sequence": [
     "ALUNO",
-    "ONTEM",
-    "ESTUDAR"
+    "ESTUDAR",
+    "HOJE"
   ],
   "grammatical_gloss_sequence": [
-    "ONTEM",
+    "HOJE",
     "ALUNO",
     "ESTUDAR"
   ],
@@ -21,8 +21,10 @@
     "ESTUDAR"
   ],
   "was_syntactically_reordered": true,
-  "had_low_confidence_replacements": true,
-  "portuguese_sentence": "O aluno estuda.",
+  "had_low_confidence_replacements": false,
+  "portuguese_sentence": "Hoje, o aluno estuda.",
+  "qwen_status": "OK",
+  "qwen_error": null,
   "facial_markers": [
     "NEUTRO"
   ],
@@ -34,14 +36,24 @@
       "needs_suggestion": false,
       "top_suggestion": null,
       "alternatives": [],
-      "start_at": "2026-11-18T13:37:40.631Z",
-      "end_at": "2026-11-18T13:37:41.731Z"
+      "start_at": "2026-12-03T16:44:09.325Z",
+      "end_at": "2026-12-03T16:44:10.425Z"
     },
     {
-      "gloss": "ONTEM",
+      "gloss": "ESTUDAR",
+      "category": "VERBO",
+      "confidence": 0.89,
+      "needs_suggestion": false,
+      "top_suggestion": null,
+      "alternatives": [],
+      "start_at": "2026-12-03T16:44:10.825Z",
+      "end_at": "2026-12-03T16:44:11.925Z"
+    },
+    {
+      "gloss": "HOJE",
       "category": "TEMPO",
       "confidence": 0.56,
-      "needs_suggestion": true,
+      "needs_suggestion": false,
       "top_suggestion": "HOJE",
       "alternatives": [
         {
@@ -57,18 +69,8 @@
           "source": "i4_alternatives"
         }
       ],
-      "start_at": "2026-11-18T13:37:41.456Z",
-      "end_at": "2026-11-18T13:37:42.556Z"
-    },
-    {
-      "gloss": "ESTUDAR",
-      "category": "VERBO",
-      "confidence": 0.89,
-      "needs_suggestion": false,
-      "top_suggestion": null,
-      "alternatives": [],
-      "start_at": "2026-11-18T13:37:42.444Z",
-      "end_at": "2026-11-18T13:37:43.544Z"
+      "start_at": "2026-12-03T16:44:12.325Z",
+      "end_at": "2026-12-03T16:44:13.425Z"
     }
   ]
 }

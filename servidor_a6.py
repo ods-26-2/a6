@@ -57,6 +57,27 @@ log = logging.getLogger("a6.servidor")
 BASE_DIR = Path(__file__).parent
 
 
+def _load_env_file(env_path: Path):
+    """Carrega variáveis do arquivo .env para os.environ (sem sobrescrever variáveis já definidas)."""
+    if not env_path.is_file():
+        return
+    try:
+        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = val
+    except Exception as exc:
+        log.warning("Falha ao ler .env (%s): %s", env_path, exc)
+
+
+_load_env_file(BASE_DIR / ".env")
+
+
 class A6ApplicationBackend:
     """Orquestra estado em tempo real da Aplicação A6, Barramento Kafka e Mock de S6/I4."""
 
@@ -66,6 +87,7 @@ class A6ApplicationBackend:
             pipeline=self.pipeline,
             pause_threshold_sec=3.0,
             realtime_idle_timeout_sec=3.5,
+            async_qwen=True,
         )
         self.mock_service = MockS6AndI4Service()
 
@@ -75,6 +97,17 @@ class A6ApplicationBackend:
         self.kafka_connected = False
         self._lock = threading.Lock()
 
+        def _run_idle_flusher():
+            while True:
+                time.sleep(0.8)
+                try:
+                    for closed in self.worker.aggregator.flush_idle_contexts(self.worker.get_pending_context_ids()):
+                        self.worker._salvar_frase_fechada(closed)
+                except Exception:
+                    pass
+
+        threading.Thread(target=_run_idle_flusher, daemon=True).start()
+
         if start_kafka:
             self._start_background_threads(start_mock_neighbors)
 
@@ -82,12 +115,14 @@ class A6ApplicationBackend:
         def _run_a6_consumer():
             try:
                 self.worker.initialize()
+                # Testa conectividade real com o broker antes de marcar como conectado
+                self.worker._consumer.list_topics(timeout=2.5)
                 self.kafka_connected = True
                 self.worker._running = True
                 while self.worker._running:
                     msg = self.worker._consumer.poll(1.0)
                     if msg is None:
-                        for closed in self.worker.aggregator.flush_idle_contexts():
+                        for closed in self.worker.aggregator.flush_idle_contexts(self.worker.get_pending_context_ids()):
                             self.worker._salvar_frase_fechada(closed)
                         continue
                     if msg.error():
@@ -285,17 +320,146 @@ class A6ApplicationBackend:
 
     def apply_user_suggestion_on_active_context(self, original_gloss: str, chosen_gloss: str) -> Dict[str, Any]:
         """Permite ao usuário clicar em uma sugestão alternativa na interface para corrigir o sinal de baixa confiança."""
+        orig_norm = normalize_gloss(original_gloss)
+        chosen_norm = normalize_gloss(chosen_gloss)
+        chosen_cat = self.pipeline.lexicon_signs.get(chosen_norm, "OBJETO")
         for ctx in self.worker.aggregator.active_contexts.values():
+            changed_ctx = False
             for i, g in enumerate(ctx["glosses"]):
-                if g == normalize_gloss(original_gloss):
-                    ctx["glosses"][i] = normalize_gloss(chosen_gloss)
-                    ctx["categories"][i] = self.pipeline.lexicon_signs.get(normalize_gloss(chosen_gloss), "OBJETO")
+                if g == orig_norm:
+                    ctx["glosses"][i] = chosen_norm
+                    ctx["categories"][i] = chosen_cat
+                    changed_ctx = True
+                    if i < len(ctx.get("signs_detail", [])):
+                        ctx["signs_detail"][i]["gloss"] = chosen_norm
+                        ctx["signs_detail"][i]["category"] = chosen_cat
+                        ctx["signs_detail"][i]["needs_suggestion"] = False
+            if changed_ctx:
+                ctx["last_wallclock_time"] = time.time()
         for sent in self.worker.aggregator.closed_sentences:
+            changed_sent = False
             for i, g in enumerate(sent["raw_gloss_sequence"]):
-                if g == normalize_gloss(original_gloss):
-                    sent["raw_gloss_sequence"][i] = normalize_gloss(chosen_gloss)
-            sent["grammatical_gloss_sequence"], _ = self.pipeline.reorganize_syntax(sent["raw_gloss_sequence"])
+                if g == orig_norm:
+                    sent["raw_gloss_sequence"][i] = chosen_norm
+                    changed_sent = True
+                    if i < len(sent.get("signs_detail", [])):
+                        sent["signs_detail"][i]["gloss"] = chosen_norm
+                        sent["signs_detail"][i]["category"] = chosen_cat
+                        sent["signs_detail"][i]["needs_suggestion"] = False
+            if changed_sent:
+                sent["grammatical_gloss_sequence"], _ = self.pipeline.reorganize_syntax(sent["raw_gloss_sequence"])
+                self.worker.aggregator.trigger_qwen_for_closed_sentence(sent)
+        for s in self.worker.pending_suggestions:
+            if s.get("status") == "pending" and normalize_gloss(s.get("original_gloss", "")) == orig_norm:
+                s["status"] = "resolved"
+                s["chosen_gloss"] = chosen_norm
         return {"status": "OK", "replaced": original_gloss, "with": chosen_gloss}
+
+    def ingest_ods_event(self, envelope: Dict[str, Any]) -> Dict[str, Any]:
+        """Processa um envelope ODS recebido diretamente via HTTP (fallback quando Kafka está offline)."""
+        raw_bytes = json.dumps(envelope, ensure_ascii=False).encode("utf-8")
+        res = self.worker.process_message(raw_bytes)
+        if res is not None:
+            with self._lock:
+                self.recent_events.insert(0, {
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "result": res,
+                })
+                self.recent_events = self.recent_events[:30]
+        return {"status": "OK", "result": res}
+
+    def resolve_suggestion(
+        self,
+        suggestion_id: str,
+        chosen_gloss: Optional[str] = None,
+        action: str = "choose",
+    ) -> Dict[str, Any]:
+        """Confirma a escolha do usuário para uma sugestão pendente e atualiza agregador/histórico."""
+        target = next((s for s in self.worker.pending_suggestions if s["id"] == suggestion_id), None)
+        if not target:
+            return {"status": "NOT_FOUND", "error": f"Sugestão '{suggestion_id}' não encontrada."}
+
+        orig_norm = normalize_gloss(target["original_gloss"])
+        cid = target["context_id"]
+        idx = target.get("sign_index")
+
+        if action in ("keep", "ignore") or not chosen_gloss:
+            final_gloss = orig_norm
+            target["status"] = "ignored" if action == "ignore" else "kept"
+            target["chosen_gloss"] = final_gloss
+            for ctx in self.worker.aggregator.active_contexts.values():
+                if ctx["context_id"] == cid:
+                    ctx["last_wallclock_time"] = time.time()
+                    if isinstance(idx, int) and 0 <= idx < len(ctx["signs_detail"]):
+                        ctx["signs_detail"][idx]["needs_suggestion"] = False
+            for sent in self.worker.aggregator.closed_sentences:
+                if sent["context_id"] == cid and isinstance(idx, int) and 0 <= idx < len(sent.get("signs_detail", [])):
+                    sent["signs_detail"][idx]["needs_suggestion"] = False
+            return {"status": "OK", "suggestion": target}
+
+        chosen_norm = normalize_gloss(chosen_gloss)
+        chosen_cat = self.pipeline.lexicon_signs.get(chosen_norm, "OBJETO")
+
+        # Atualiza contexto ativo correspondente (ou por índice/glosa)
+        for ctx in self.worker.aggregator.active_contexts.values():
+            if ctx["context_id"] == cid:
+                ctx["last_wallclock_time"] = time.time()
+                if isinstance(idx, int) and 0 <= idx < len(ctx["glosses"]):
+                    ctx["glosses"][idx] = chosen_norm
+                    ctx["categories"][idx] = chosen_cat
+                    ctx["signs_detail"][idx]["gloss"] = chosen_norm
+                    ctx["signs_detail"][idx]["category"] = chosen_cat
+                    ctx["signs_detail"][idx]["needs_suggestion"] = False
+                else:
+                    for i, g in enumerate(ctx["glosses"]):
+                        if g == orig_norm:
+                            ctx["glosses"][i] = chosen_norm
+                            ctx["categories"][i] = chosen_cat
+
+        # Atualiza frase já fechada correspondente, caso tenha fechado antes da decisão, e regenera no Qwen3
+        for sent in self.worker.aggregator.closed_sentences:
+            if sent["context_id"] == cid:
+                if isinstance(idx, int) and 0 <= idx < len(sent["raw_gloss_sequence"]):
+                    sent["raw_gloss_sequence"][idx] = chosen_norm
+                    if idx < len(sent.get("signs_detail", [])):
+                        sent["signs_detail"][idx]["gloss"] = chosen_norm
+                        sent["signs_detail"][idx]["category"] = chosen_cat
+                        sent["signs_detail"][idx]["needs_suggestion"] = False
+                else:
+                    for i, g in enumerate(sent["raw_gloss_sequence"]):
+                        if g == orig_norm:
+                            sent["raw_gloss_sequence"][i] = chosen_norm
+                sent["grammatical_gloss_sequence"], _ = self.pipeline.reorganize_syntax(sent["raw_gloss_sequence"])
+                self.worker.aggregator.trigger_qwen_for_closed_sentence(sent)
+
+        target["status"] = "resolved"
+        target["chosen_gloss"] = chosen_norm
+        log.info(
+            "[SUGESTÃO CONFIRMADA] id=%s | '%s' -> '%s' (contexto=%s)",
+            suggestion_id, orig_norm, chosen_norm, cid
+        )
+        return {"status": "OK", "suggestion": target, "replaced": orig_norm, "with": chosen_norm}
+
+    def get_video_path(self) -> Optional[Path]:
+        raw = os.environ.get("A6_VIDEO_PATH", "avatar/saida/traj_f9b74625d5.mp4").strip()
+        candidates = [raw, "avatar/saida/traj_f9b74625d5.mp4", "avatar/saida/frase.mp4"]
+        for cand in candidates:
+            if not cand:
+                continue
+            p = Path(cand)
+            if not p.is_absolute():
+                p = (BASE_DIR / p).resolve()
+            if p.is_file():
+                return p
+        return None
+
+    def get_video_state(self) -> Dict[str, Any]:
+        vp = self.get_video_path()
+        video_id = f"{vp.name}-{vp.stat().st_size}" if vp else None
+        return {
+            "video": video_id,
+            "sessao": self.worker.current_session,
+        }
 
     def close_current_sentence_now(self) -> Optional[Dict[str, Any]]:
         for sid in list(self.worker.aggregator.active_contexts.keys()):
@@ -329,8 +493,8 @@ class A6ApplicationBackend:
         return rec
 
     def get_state(self) -> Dict[str, Any]:
-        # Verifica frases ociosas antes de devolver estado
-        for closed in self.worker.aggregator.flush_idle_contexts():
+        # Verifica frases ociosas antes de devolver estado (respeitando sugestões pendentes)
+        for closed in self.worker.aggregator.flush_idle_contexts(self.worker.get_pending_context_ids()):
             self.worker._salvar_frase_fechada(closed)
 
         active_list = []
@@ -353,6 +517,10 @@ class A6ApplicationBackend:
             "lexicon_count": len(self.pipeline.valid_glosses),
             "closed_markers": self.pipeline.markers,
             "lexicon_signs": self.pipeline.lexicon_data.get("signs", []),
+            "sessao_atual": self.worker.current_session,
+            "pending_suggestions": [
+                s for s in self.worker.pending_suggestions if s.get("status") == "pending"
+            ],
             "active_contexts": active_list,
             "closed_sentences": list(reversed(self.worker.aggregator.closed_sentences[-10:])),
             "recent_i4_events": self.recent_events[:10],
@@ -937,6 +1105,97 @@ INDEX_HTML = """<!DOCTYPE html>
       border-radius: 10px;
       padding: 10px 12px;
     }
+
+    /* Player de Vídeo Sincronizado (Jetson / Pseudo-P6) */
+    .video-sync-box {
+      background: var(--inset);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      border-radius: 12px;
+      padding: 12px;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .video-sync-box.paused-state {
+      border-color: rgba(251, 191, 36, 0.85);
+      box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.22);
+    }
+    .video-stage-wrap {
+      position: relative;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .video-paused-banner {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      background: rgba(217, 119, 6, 0.92);
+      color: #fff;
+      font-size: 0.78rem;
+      font-weight: 800;
+      padding: 6px 10px;
+      border-radius: 8px;
+      text-align: center;
+      display: none;
+      z-index: 5;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    }
+    .video-sync-box.paused-state .video-paused-banner {
+      display: block;
+    }
+    video#jetsonVideo {
+      width: 100%;
+      max-height: 220px;
+      border-radius: 10px;
+      background: #030712;
+      border: 1px solid var(--border);
+      display: block;
+      object-fit: contain;
+    }
+
+    /* Modal / Card em Destaque de Sugestão Humana */
+    .suggestion-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(3, 7, 18, 0.48);
+      backdrop-filter: blur(2px);
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+      z-index: 9999;
+      padding: 24px 16px;
+    }
+    .suggestion-modal-backdrop.open {
+      display: flex;
+    }
+    .suggestion-modal {
+      width: 100%;
+      max-width: 480px;
+      background: #0f172a;
+      border: 1px solid rgba(251, 191, 36, 0.55);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 24px 48px rgba(0, 0, 0, 0.75);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .suggestion-options {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .suggestion-choice-btn {
+      width: 100%;
+      justify-content: space-between;
+      padding: 11px 14px;
+      background: rgba(56, 189, 248, 0.14);
+      color: var(--text);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      box-shadow: none;
+    }
+    .suggestion-choice-btn:hover {
+      background: rgba(56, 189, 248, 0.28);
+    }
   </style>
 </head>
 <body>
@@ -1057,6 +1316,21 @@ INDEX_HTML = """<!DOCTYPE html>
           Sinais com pausa &lt; 3.0s permanecem na <b>mesma frase</b>. Pausas &ge; 3.0s encerram a frase atual e iniciam um <b>novo contexto</b>.
         </div>
 
+        <div id="videoSyncBox" class="video-sync-box">
+          <div class="box-header" style="margin-bottom:8px;">
+            <span>🎬 Vídeo da Câmera em Loop Sincronizado</span>
+            <span id="videoSyncBadge" class="badge">Aguardando sessão</span>
+          </div>
+          <div class="video-stage-wrap">
+            <div class="video-paused-banner">⏸️ VÍDEO CONGELADO — AGUARDANDO SUA ESCOLHA ABAIXO</div>
+            <video id="jetsonVideo" autoplay muted loop playsinline></video>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px; font-size:0.75rem; color:var(--muted); gap:8px; flex-wrap:wrap;">
+            <span id="videoSessionInfo">Sincronização automática via <code>ods.session.started</code> (atraso: 3s).</span>
+            <code id="videoTimecode">▶ 0.0s / 0.0s</code>
+          </div>
+        </div>
+
         <div class="box">
           <div class="box-header" style="margin-bottom:2px;">
             <span>Simular Sinais de Visão (I4)</span>
@@ -1154,10 +1428,161 @@ INDEX_HTML = """<!DOCTYPE html>
     </div>
   </div>
 
+  <!-- MODAL DE SUGESTÃO HUMANA (PAUSA AUTOMÁTICA DO VÍDEO) -->
+  <div id="suggestionModal" class="suggestion-modal-backdrop" role="dialog" aria-modal="true">
+    <div class="suggestion-modal">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <h3 style="color:var(--warn); font-size:1.05rem;">⚠️ Confirmação de Sinal Necessária</h3>
+        <span id="modalConfBadge" class="badge warn">Baixa Confiança</span>
+      </div>
+      <div id="modalDesc" style="font-size:0.88rem; color:var(--text);"></div>
+      <div id="modalOptions" class="suggestion-options"></div>
+      <div class="row" style="justify-content:flex-end; margin-top:4px;">
+        <button id="modalKeepBtn" type="button" class="secondary" style="flex:1;">Manter Original</button>
+        <button id="modalIgnoreBtn" type="button" class="secondary" style="flex:1;">Ignorar e Continuar</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     let currentTrajFrames = [];
     let currentTrajIndex = 0;
     let currentSpeedFactor = 1.0;
+
+    // Estado de sincronismo do vídeo Pseudo-P6 e pausa para decisão humana
+    const ATRASO_S = 3;
+    let aguardandoEscolha = false;
+    let sessaoAtual = null;
+    let currentVideoId = null;
+    let activeSuggestionId = null;
+    const handledSuggestionIds = new Set();
+
+    async function pollVideoEstado() {
+      try {
+        const res = await fetch('/video/estado');
+        const data = await res.json();
+        const video = document.getElementById('jetsonVideo');
+        const badge = document.getElementById('videoSyncBadge');
+        const info = document.getElementById('videoSessionInfo');
+
+        if (data.video && data.video !== currentVideoId) {
+          currentVideoId = data.video;
+          if (video) {
+            video.src = `/video/arquivo?v=${encodeURIComponent(data.video)}`;
+          }
+        }
+
+        sessaoAtual = data.sessao || null;
+
+        if (badge) {
+          if (aguardandoEscolha) {
+            badge.innerText = '⏸️ Pausado (Decisão)';
+            badge.className = 'badge warn';
+          } else if (sessaoAtual && sessaoAtual.published_at) {
+            badge.innerText = `🟢 Sincronizado (${sessaoAtual.session_id})`;
+            badge.className = 'badge ok';
+          } else {
+            badge.innerText = 'Loop local (sem sessão)';
+            badge.className = 'badge';
+          }
+        }
+        if (info && sessaoAtual && sessaoAtual.published_at) {
+          info.innerHTML = `Sessão ativa: <code>${sessaoAtual.session_id}</code> | Início: <code>${sessaoAtual.started_at || sessaoAtual.published_at}</code>`;
+        }
+      } catch (e) {}
+    }
+
+    function openSuggestionModal(sug) {
+      if (!sug || activeSuggestionId === sug.id) return;
+      activeSuggestionId = sug.id;
+      aguardandoEscolha = true;
+
+      const video = document.getElementById('jetsonVideo');
+      if (video && !video.paused) {
+        video.pause();
+      }
+      const vbox = document.getElementById('videoSyncBox');
+      if (vbox) vbox.classList.add('paused-state');
+      const tc = document.getElementById('videoTimecode');
+      if (tc && video) {
+        tc.innerText = `⏸ PAUSADO em ${(video.currentTime || 0).toFixed(1)}s / ${(video.duration || 0).toFixed(1)}s`;
+      }
+      const badge = document.getElementById('videoSyncBadge');
+      if (badge) {
+        badge.innerText = '⏸️ Pausado (Decisão)';
+        badge.className = 'badge warn';
+      }
+
+      const confPct = Math.round((sug.confidence || 0) * 100);
+      const confBadge = document.getElementById('modalConfBadge');
+      if (confBadge) {
+        confBadge.innerText = !sug.in_lexicon ? 'Fora do Léxico' : `Confiança ${confPct}%`;
+      }
+
+      const desc = document.getElementById('modalDesc');
+      if (desc) {
+        desc.innerHTML = `O sinal <span class="pill" style="border-color:var(--danger);color:var(--danger);">${sug.original_gloss}</span> foi detectado no contexto <code>${sug.context_id}</code> com confiança de <b>${confPct}%</b>. Escolha a glosa correta para continuar:`;
+      }
+
+      const optsBox = document.getElementById('modalOptions');
+      if (optsBox) {
+        const alts = sug.alternatives || [];
+        if (alts.length === 0) {
+          optsBox.innerHTML = '<div style="color:var(--muted);font-size:0.84rem;">Nenhuma alternativa sugerida disponível.</div>';
+        } else {
+          optsBox.innerHTML = alts.map(a => {
+            const pct = Math.round((a.confidence || 0) * 100);
+            const srcLabel = a.source ? ` · ${a.source}` : '';
+            return `
+              <button type="button" class="suggestion-choice-btn" onclick="chooseSuggestion('${sug.id}', '${a.gloss}', 'choose')">
+                <span>👉 Substituir por <b>${a.gloss}</b></span>
+                <span class="badge ok">${pct}%${srcLabel}</span>
+              </button>
+            `;
+          }).join('');
+        }
+      }
+
+      const keepBtn = document.getElementById('modalKeepBtn');
+      const ignoreBtn = document.getElementById('modalIgnoreBtn');
+      if (keepBtn) {
+        keepBtn.innerText = `Manter '${sug.original_gloss}'`;
+        keepBtn.onclick = () => chooseSuggestion(sug.id, sug.original_gloss, 'keep');
+      }
+      if (ignoreBtn) {
+        ignoreBtn.onclick = () => chooseSuggestion(sug.id, null, 'ignore');
+      }
+
+      const modal = document.getElementById('suggestionModal');
+      if (modal) modal.classList.add('open');
+    }
+
+    async function chooseSuggestion(suggestionId, chosenGloss, action) {
+      try {
+        await fetch(`/sugestoes/${encodeURIComponent(suggestionId)}/escolher`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ chosen_gloss: chosenGloss, action: action || 'choose' })
+        });
+      } catch (e) {}
+
+      handledSuggestionIds.add(suggestionId);
+      activeSuggestionId = null;
+      aguardandoEscolha = false;
+
+      const modal = document.getElementById('suggestionModal');
+      if (modal) modal.classList.remove('open');
+
+      const vbox = document.getElementById('videoSyncBox');
+      if (vbox) vbox.classList.remove('paused-state');
+
+      const video = document.getElementById('jetsonVideo');
+      if (video) {
+        video.play().catch(() => {});
+      }
+      pollVideoEstado();
+      fetchState();
+    }
 
     function useQuickPhrase(phrase) {
       const inp = document.getElementById('ptInput');
@@ -1216,7 +1641,7 @@ INDEX_HTML = """<!DOCTYPE html>
       }
     }
 
-    // Configura o model-viewer para selecionar a trilha ArmatureAction e tocar
+    // Configura o model-viewer e o player de vídeo sincronizado (Pseudo-P6)
     window.addEventListener('DOMContentLoaded', () => {
       const v = document.getElementById('avatarViewer');
       if (v) {
@@ -1232,6 +1657,25 @@ INDEX_HTML = """<!DOCTYPE html>
             v.play({ repetitions: 1 });
           } catch (e) {
             try { v.play(); } catch (_) {}
+          }
+        });
+      }
+
+      const video = document.getElementById('jetsonVideo');
+      if (video) {
+        video.addEventListener('timeupdate', () => {
+          const tc = document.getElementById('videoTimecode');
+          if (tc) {
+            const stIcon = video.paused ? '⏸ PAUSADO em' : '▶';
+            tc.innerText = `${stIcon} ${(video.currentTime || 0).toFixed(1)}s / ${(video.duration || 0).toFixed(1)}s`;
+          }
+          if (aguardandoEscolha) return;
+          if (!sessaoAtual || !sessaoAtual.published_at || !video.duration || Number.isNaN(video.duration)) return;
+          const pubMs = Date.parse(sessaoAtual.published_at);
+          if (Number.isNaN(pubMs)) return;
+          const esperado = (((Date.now() - pubMs) / 1000 - ATRASO_S) % video.duration + video.duration) % video.duration;
+          if (!Number.isNaN(esperado) && Math.abs(video.currentTime - esperado) > 1) {
+            video.currentTime = esperado;
           }
         });
       }
@@ -1279,7 +1723,7 @@ INDEX_HTML = """<!DOCTYPE html>
               </div>
               <div style="margin-top:8px;"><b>Sinais recebidos:</b><div class="pill-list" style="margin-top:4px;">${detailsHtml}</div></div>
               <div style="margin-top:8px;"><b>Ordem Gramatical [T+S+O+V]:</b> <span class="pill gloss">${ctx.grammatical_order.join(' ➔ ')}</span></div>
-              ${ctx.portuguese_sentence ? `<div class="ai-quote"><span class="ai-quote-label">Tradução IA · Qwen3 4B</span>“${ctx.portuguese_sentence}”</div>` : ''}
+              <div style="margin-top:8px; font-size:0.78rem; color:var(--muted);">⏳ Aguardando fechamento da frase para gerar tradução completa com Qwen3 4B...</div>
             `;
           }).join('<hr class="divider"/>');
         }
@@ -1289,18 +1733,35 @@ INDEX_HTML = """<!DOCTYPE html>
         if (!data.closed_sentences || data.closed_sentences.length === 0) {
           closedBox.innerHTML = '<span style="color:var(--muted);">Nenhuma frase fechada ainda.</span>';
         } else {
-          closedBox.innerHTML = data.closed_sentences.map(c => `
-            <div class="closed-item">
-              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
-                <span class="badge ok">${c.context_id}</span>
-                <span style="font-size:0.75rem;color:var(--muted);">${c.close_reason}</span>
+          closedBox.innerHTML = data.closed_sentences.map(c => {
+            let qwenHtml = '';
+            if (c.portuguese_sentence) {
+              qwenHtml = `<div class="ai-quote" style="margin-top:6px;padding:7px 10px;font-size:0.86rem;"><span class="ai-quote-label">Frase Completa · Qwen3 4B</span>“${c.portuguese_sentence}”</div>`;
+            } else if (c.qwen_status === 'GERANDO' || c.qwen_status === 'PENDENTE') {
+              qwenHtml = `<div style="margin-top:6px;font-size:0.8rem;color:var(--primary);">⏳ Gerando frase completa no Qwen3 4B...</div>`;
+            } else if (c.qwen_status === 'ERRO' && c.qwen_error) {
+              qwenHtml = `<div style="margin-top:6px;font-size:0.78rem;color:var(--danger);">⚠️ Falha Qwen3: ${c.qwen_error}</div>`;
+            }
+            return `
+              <div class="closed-item">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+                  <span class="badge ok">${c.context_id}</span>
+                  <span style="font-size:0.75rem;color:var(--muted);">${c.close_reason}</span>
+                </div>
+                <div style="margin-top:6px;"><b>Recebido:</b> <code>${c.raw_gloss_sequence.join(' ')}</code> ➔ <b>Libras:</b> <span class="pill gloss">${c.grammatical_gloss_sequence.join(' ')}</span></div>
+                ${c.had_low_confidence_replacements ? `<div style="margin-top:4px;color:var(--warn);font-size:0.8rem;">💡 <b>Sugestão disponível:</b> <code>${c.suggested_corrected_sentence.join(' ')}</code></div>` : ''}
+                ${qwenHtml}
+                <div style="font-size:0.76rem; color:var(--accent); margin-top:5px;">Marcadores Faciais: ${c.facial_markers.join(', ')}</div>
               </div>
-              <div style="margin-top:6px;"><b>Recebido:</b> <code>${c.raw_gloss_sequence.join(' ')}</code> ➔ <b>Libras:</b> <span class="pill gloss">${c.grammatical_gloss_sequence.join(' ')}</span></div>
-              ${c.had_low_confidence_replacements ? `<div style="margin-top:4px;color:var(--warn);font-size:0.8rem;">💡 <b>Sugestão aplicada:</b> <code>${c.suggested_corrected_sentence.join(' ')}</code></div>` : ''}
-              ${c.portuguese_sentence ? `<div class="ai-quote" style="margin-top:6px;padding:7px 10px;font-size:0.86rem;"><span class="ai-quote-label">Frase em Português</span>“${c.portuguese_sentence}”</div>` : ''}
-              <div style="font-size:0.76rem; color:var(--accent); margin-top:5px;">Marcadores Faciais: ${c.facial_markers.join(', ')}</div>
-            </div>
-          `).join('');
+            `;
+          }).join('');
+        }
+
+        // Verifica se há sugestão pendente para pausar o vídeo e pedir decisão humana
+        const pendingList = data.pending_suggestions || [];
+        const nextPending = pendingList.find(s => !handledSuggestionIds.has(s.id));
+        if (nextPending && !aguardandoEscolha) {
+          openSuggestionModal(nextPending);
         }
       } catch (e) {}
     }
@@ -1536,8 +1997,10 @@ INDEX_HTML = """<!DOCTYPE html>
       requestAnimationFrame(drawTrajectoryLoop);
     }
 
-    setInterval(fetchState, 1200);
+    setInterval(fetchState, 700);
+    setInterval(pollVideoEstado, 2000);
     fetchState();
+    pollVideoEstado();
     requestAnimationFrame(drawTrajectoryLoop);
   </script>
 </body>
@@ -1549,8 +2012,9 @@ class A6HTTPRequestHandler(BaseHTTPRequestHandler):
     backend: A6ApplicationBackend = None  # Injetado no main()
 
     def log_message(self, format: str, *args: Any):
-        # Silencia logs repetitivos de polling de /api/state
-        if "/api/state" not in (args[0] if args else ""):
+        # Silencia logs repetitivos de polling de /api/state e /video/estado
+        first = args[0] if args else ""
+        if "/api/state" not in first and "/video/estado" not in first:
             log.info("%s - %s", self.address_string(), format % args)
 
     def _send_json(self, data: Any, status: int = 200):
@@ -1576,6 +2040,50 @@ class A6HTTPRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/state":
             self._send_json(self.backend.get_state())
+            return
+
+        if path == "/video/estado":
+            self._send_json(self.backend.get_video_state())
+            return
+
+        if path == "/video/arquivo":
+            video_path = self.backend.get_video_path()
+            if not video_path:
+                self.send_error(404, "Arquivo de vídeo não encontrado (verifique A6_VIDEO_PATH)")
+                return
+            file_size = video_path.stat().st_size
+            range_header = self.headers.get("Range")
+            if range_header and range_header.startswith("bytes="):
+                try:
+                    spec = range_header.replace("bytes=", "", 1).split(",")[0].strip()
+                    start_s, end_s = spec.split("-", 1)
+                    start = int(start_s) if start_s else 0
+                    end = int(end_s) if end_s else file_size - 1
+                    end = min(end, file_size - 1)
+                    if start > end or start >= file_size:
+                        self.send_error(416, "Range Not Satisfiable")
+                        return
+                    length = end - start + 1
+                    with video_path.open("rb") as f:
+                        f.seek(start)
+                        chunk = f.read(length)
+                    self.send_response(206)
+                    self.send_header("Content-Type", "video/mp4")
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+                    self.send_header("Content-Length", str(len(chunk)))
+                    self.end_headers()
+                    self.wfile.write(chunk)
+                    return
+                except Exception:
+                    pass
+            raw = video_path.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
             return
 
         # Serve arquivos estáticos de avatar (.glb, .png, etc.)
@@ -1625,6 +2133,11 @@ class A6HTTPRequestHandler(BaseHTTPRequestHandler):
             self._send_json(res)
             return
 
+        if parsed.path == "/api/kafka_ingest":
+            res = self.backend.ingest_ods_event(body)
+            self._send_json(res)
+            return
+
         if parsed.path == "/api/accept_suggestion":
             res = self.backend.apply_user_suggestion_on_active_context(
                 original_gloss=body.get("original_gloss", ""),
@@ -1632,6 +2145,19 @@ class A6HTTPRequestHandler(BaseHTTPRequestHandler):
             )
             self._send_json(res)
             return
+
+        if parsed.path.startswith("/sugestoes/") and parsed.path.endswith("/escolher"):
+            parts = [p for p in parsed.path.split("/") if p]
+            if len(parts) == 3 and parts[0] == "sugestoes" and parts[2] == "escolher":
+                suggestion_id = parts[1]
+                res = self.backend.resolve_suggestion(
+                    suggestion_id=suggestion_id,
+                    chosen_gloss=body.get("chosen_gloss") or body.get("gloss"),
+                    action=body.get("action", "choose"),
+                )
+                status = 200 if res.get("status") == "OK" else 404
+                self._send_json(res, status=status)
+                return
 
         if parsed.path == "/api/close_sentence":
             res = self.backend.close_current_sentence_now()

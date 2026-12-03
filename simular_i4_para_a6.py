@@ -30,20 +30,68 @@ Cenário simulado:
 from __future__ import annotations
 
 import json
+import os
 import time
+import urllib.error
+import urllib.request
 import uuid
+from datetime import datetime, timedelta, timezone
 
 from confluent_kafka import Producer
 from kafka_integration import (
     TOPIC_I4_FACIAL_MARKER,
     TOPIC_I4_SIGN,
+    TOPIC_SESSION_STARTED,
     build_ods_envelope,
     get_bootstrap_servers,
+    utc_iso,
 )
 
 
+def _post_http_ingest(server_url: str, env: dict):
+    url = f"{server_url.rstrip('/')}/api/kafka_ingest"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(env, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.status
+    except Exception as exc:
+        print(f"   [AVISO HTTP] Falha ao enviar para {url}: {exc}")
+        return None
+
+
+def emitir_evento(producer: Producer | None, server_url: str | None, topic: str, key: str, env: dict):
+    if producer is not None:
+        producer.produce(
+            topic,
+            key=key.encode("utf-8"),
+            value=json.dumps(env, ensure_ascii=False).encode("utf-8"),
+        )
+        producer.flush(2.0)
+    if server_url:
+        _post_http_ingest(server_url, env)
+
+
+def publicar_session_started(producer: Producer | None, session_id: str, started_at: str, server_url: str | None = None):
+    env = build_ods_envelope(
+        message_type="event",
+        schema=TOPIC_SESSION_STARTED,
+        producer="P6",
+        session_id=session_id,
+        payload={
+            "session_id": session_id,
+            "started_at": started_at,
+        },
+    )
+    emitir_evento(producer, server_url, TOPIC_SESSION_STARTED, session_id, env)
+
+
 def publicar_sinal_i4(
-    producer: Producer,
+    producer: Producer | None,
     session_id: str,
     sign: str,
     confidence: float,
@@ -51,6 +99,7 @@ def publicar_sinal_i4(
     end_at: str,
     alternatives: list | None = None,
     signer_id: str = "signer-01",
+    server_url: str | None = None,
 ):
     env = build_ods_envelope(
         message_type="event",
@@ -66,80 +115,100 @@ def publicar_sinal_i4(
             "signer_id": signer_id,
         },
     )
-    producer.produce(
-        TOPIC_I4_SIGN,
-        key=session_id.encode("utf-8"),
-        value=json.dumps(env, ensure_ascii=False).encode("utf-8"),
-    )
-    producer.flush(2.0)
+    emitir_evento(producer, server_url, TOPIC_I4_SIGN, session_id, env)
 
 
 def main():
     bootstrap = get_bootstrap_servers()
-    producer = Producer({"bootstrap.servers": bootstrap, "linger.ms": 10})
+    server_url = os.environ.get("A6_SERVER_URL", "http://127.0.0.1:8080")
+    producer: Producer | None = Producer({"bootstrap.servers": bootstrap, "linger.ms": 10})
+    kafka_online = False
+    try:
+        producer.list_topics(timeout=2.5)
+        kafka_online = True
+    except Exception:
+        print(f"[AVISO] Broker Kafka ({bootstrap}) inacessível. Usando fallback HTTP direto -> {server_url}")
+        producer = None
+
+    http_fallback = None if kafka_online else server_url
     session_id = f"sessao-realtime-{uuid.uuid4().hex[:6]}"
+    t_base = datetime.now(timezone.utc)
 
     print("=" * 78)
-    print(" SIMULAÇÃO EM TEMPO REAL: AGREGAÇÃO DE FRASES E DETECÇÃO DE CONTEXTO (I4 -> A6)")
-    print(f" Broker: {bootstrap} | Session ID: {session_id}")
+    print(" SIMULAÇÃO COMPLETA: SESSÃO + VÍDEO SINCRONIZADO + SUGESTÃO + CONTEXTO")
+    print(f" Modo: {'Kafka (' + bootstrap + ')' if kafka_online else 'HTTP Local (' + server_url + ')'} | Session ID: {session_id}")
     print("=" * 78)
 
     # =========================================================================
-    # CONTEXTO 1 (FRASE 1): Sinais contínuos com intervalo curto (< 0.5s)
+    # 0. INÍCIO DE SESSÃO (`ods.session.started`) -> Sincroniza loop do vídeo
+    # =========================================================================
+    print("\n--- [0. PUBLICANDO `ods.session.started` PARA SINCRONISMO DE VÍDEO] ---")
+    publicar_session_started(producer, session_id, utc_iso(t_base), server_url=http_fallback)
+    time.sleep(1.0)
+
+    # =========================================================================
+    # CONTEXTO 1 (FRASE 1): Sinais de confiança alta (vídeo continua rodando)
     # =========================================================================
     print("\n--- [ENVIANDO CONTEXTO 1: Sinais seguidos na mesma frase] ---")
 
-    print(" 1) Enviando sinal 'ALUNO' (t=0.0s..1.2s, conf=0.91)...")
+    print(" 1) Enviando sinal 'ALUNO' (conf=0.92 - vídeo continua rodando)...")
     publicar_sinal_i4(
         producer, session_id,
-        sign="ALUNO", confidence=0.91,
-        start_at="2026-11-02T17:00:00.000Z", end_at="2026-11-02T17:00:01.200Z",
+        sign="ALUNO", confidence=0.92,
+        start_at=utc_iso(t_base), end_at=utc_iso(t_base + timedelta(seconds=1.2)),
+        server_url=http_fallback,
     )
-    time.sleep(0.5)
+    time.sleep(0.8)
 
-    print(" 2) Enviando sinal 'ESTUDAR' (t=1.6s..2.8s, gap=0.4s -> MESMO CONTEXTO)...")
+    print(" 2) Enviando sinal 'ESTUDAR' (conf=0.89, gap=0.4s -> MESMO CONTEXTO)...")
     publicar_sinal_i4(
         producer, session_id,
         sign="ESTUDAR", confidence=0.89,
-        start_at="2026-11-02T17:00:01.600Z", end_at="2026-11-02T17:00:02.800Z",
+        start_at=utc_iso(t_base + timedelta(seconds=1.6)), end_at=utc_iso(t_base + timedelta(seconds=2.8)),
+        server_url=http_fallback,
     )
-    time.sleep(0.5)
+    time.sleep(1.0)
 
-    print(" 3) Enviando sinal 'ONTEM' (t=3.1s..4.2s, gap=0.3s -> MESMO CONTEXTO, conf baixa=0.58)...")
+    print(" 3) Enviando sinal 'ONTEM' (conf=0.52 -> DEVE PAUSAR VÍDEO P/ DECISÃO!)...")
     publicar_sinal_i4(
         producer, session_id,
-        sign="ONTEM", confidence=0.58,
-        start_at="2026-11-02T17:00:03.100Z", end_at="2026-11-02T17:00:04.200Z",
-        alternatives=[{"sign": "HOJE", "confidence": 0.34}, {"sign": "AMANHA", "confidence": 0.08}],
+        sign="ONTEM", confidence=0.52,
+        start_at=utc_iso(t_base + timedelta(seconds=3.1)), end_at=utc_iso(t_base + timedelta(seconds=4.2)),
+        alternatives=[{"sign": "HOJE", "confidence": 0.38}, {"sign": "AMANHA", "confidence": 0.10}],
+        server_url=http_fallback,
     )
-    time.sleep(0.8)
+    print("    -> Aguardando 5s para você visualizar a pausa e escolher a sugestão no navegador...")
+    time.sleep(5.0)
 
     # =========================================================================
     # MUDANÇA DE CONTEXTO (Pausa de 5.5s entre 04.2s e 09.7s >= 3.0s)
     # =========================================================================
     print("\n--- [PAUSA DE 5.5s NOS TIMESTAMPS -> FECHA FRASE 1 E ABRE CONTEXTO 2] ---")
 
-    print(" 4) Enviando sinal 'VOCE' (t=9.7s..10.8s, gap=5.5s -> NOVO CONTEXTO!)...")
+    print(" 4) Enviando sinal 'VOCE' (gap=5.5s -> NOVO CONTEXTO!)...")
     publicar_sinal_i4(
         producer, session_id,
         sign="VOCE", confidence=0.94,
-        start_at="2026-11-02T17:00:09.700Z", end_at="2026-11-02T17:00:10.800Z",
+        start_at=utc_iso(t_base + timedelta(seconds=9.7)), end_at=utc_iso(t_base + timedelta(seconds=10.8)),
+        server_url=http_fallback,
     )
-    time.sleep(0.5)
+    time.sleep(0.6)
 
-    print(" 5) Enviando sinal 'SUCO' (t=11.2s..12.3s, gap=0.4s -> MESMO CONTEXTO 2)...")
+    print(" 5) Enviando sinal 'SUCO' (conf=0.88, gap=0.4s -> MESMO CONTEXTO 2)...")
     publicar_sinal_i4(
         producer, session_id,
         sign="SUCO", confidence=0.88,
-        start_at="2026-11-02T17:00:11.200Z", end_at="2026-11-02T17:00:12.300Z",
+        start_at=utc_iso(t_base + timedelta(seconds=11.2)), end_at=utc_iso(t_base + timedelta(seconds=12.3)),
+        server_url=http_fallback,
     )
-    time.sleep(0.5)
+    time.sleep(0.6)
 
-    print(" 6) Enviando sinal 'QUERER' (t=12.6s..13.8s, gap=0.3s -> MESMO CONTEXTO 2)...")
+    print(" 6) Enviando sinal 'QUERER' (conf=0.90, gap=0.3s -> MESMO CONTEXTO 2)...")
     publicar_sinal_i4(
         producer, session_id,
         sign="QUERER", confidence=0.90,
-        start_at="2026-11-02T17:00:12.600Z", end_at="2026-11-02T17:00:13.800Z",
+        start_at=utc_iso(t_base + timedelta(seconds=12.6)), end_at=utc_iso(t_base + timedelta(seconds=13.8)),
+        server_url=http_fallback,
     )
 
     print(" 7) Enviando marcador facial 'INTERROGATIVA_SN' para a Frase 2...")
@@ -151,16 +220,11 @@ def main():
         payload={
             "marker": "INTERROGATIVA_SN",
             "confidence": 0.86,
-            "start_at": "2026-11-02T17:00:09.700Z",
-            "end_at": "2026-11-02T17:00:13.800Z",
+            "start_at": utc_iso(t_base + timedelta(seconds=9.7)),
+            "end_at": utc_iso(t_base + timedelta(seconds=13.8)),
         },
     )
-    producer.produce(
-        TOPIC_I4_FACIAL_MARKER,
-        key=session_id.encode("utf-8"),
-        value=json.dumps(ev_marker, ensure_ascii=False).encode("utf-8"),
-    )
-    producer.flush(3.0)
+    emitir_evento(producer, http_fallback, TOPIC_I4_FACIAL_MARKER, session_id, ev_marker)
 
     print("\n[OK] Todos os sinais foram enviados!")
     print("-> No terminal do `kafka_integration.py`, você verá:")

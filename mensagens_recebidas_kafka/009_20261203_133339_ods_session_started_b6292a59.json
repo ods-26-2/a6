@@ -1,0 +1,22 @@
+{
+  "received_at_local": "2026-12-03T13:33:39.860690",
+  "raw_kafka_envelope": {
+    "message_id": "b6292a59-4b57-4b73-b9ab-4ebc4c530fa7",
+    "message_type": "event",
+    "schema": "ods.session.started",
+    "schema_version": "1.0",
+    "producer": "P6",
+    "published_at": "2026-12-03T16:33:39.844Z",
+    "occurred_at": "2026-12-03T16:33:39.844Z",
+    "payload": {
+      "session_id": "sessao-realtime-6ea851",
+      "started_at": "2026-12-03T16:33:39.844Z"
+    },
+    "session_id": "sessao-realtime-6ea851"
+  },
+  "a6_processed_result": {
+    "session_id": "sessao-realtime-6ea851",
+    "started_at": "2026-12-03T16:33:39.844Z",
+    "published_at": "2026-12-03T16:33:39.844Z"
+  }
+}
