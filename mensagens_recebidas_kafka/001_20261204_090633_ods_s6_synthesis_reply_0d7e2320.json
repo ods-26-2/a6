@@ -1,0 +1,30 @@
+{
+  "received_at_local": "2026-12-04T09:06:33.044971",
+  "raw_kafka_envelope": {
+    "message_id": "0d7e2320-8bf6-4754-92f8-67bd830867c7",
+    "message_type": "reply",
+    "schema": "ods.s6.synthesis.reply",
+    "schema_version": "1.0",
+    "producer": "S6",
+    "published_at": "2026-12-04T12:06:33.044Z",
+    "occurred_at": "2026-12-04T12:06:33.044Z",
+    "payload": {
+      "status": "OK",
+      "trajectory_ref": "s6://trajectories/traj_s6_teste.json",
+      "duration_ms": 2000,
+      "fps": 30.0,
+      "unknown_signs": []
+    },
+    "target": "A6"
+  },
+  "a6_processed_result": {
+    "status": "OK",
+    "trajectory_ref": "s6://trajectories/traj_s6_teste.json",
+    "duration_ms": 2000,
+    "facial_markers": [],
+    "unknown_signs": [],
+    "ignored_stopwords": [],
+    "has_unknown_signs": false,
+    "suggestions_for_unknown_signs": {}
+  }
+}

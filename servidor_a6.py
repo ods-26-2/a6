@@ -129,6 +129,8 @@ class A6ApplicationBackend:
                         continue
                     res = self.worker.process_message(msg.value())
                     if res is not None:
+                        if isinstance(res, dict) and res.get("trajectory_ref"):
+                            self._handle_s6_reply_trajectory(res["trajectory_ref"])
                         with self._lock:
                             self.recent_events.insert(0, {
                                 "timestamp": time.strftime("%H:%M:%S"),
@@ -355,11 +357,35 @@ class A6ApplicationBackend:
                 s["chosen_gloss"] = chosen_norm
         return {"status": "OK", "replaced": original_gloss, "with": chosen_gloss}
 
+    def _handle_s6_reply_trajectory(self, trajectory_ref: str):
+        """Copia a trajetória gerada pelo S6 (via pasta local, HTTP ou docker cp em S6_CONTAINER) e gera o .glb."""
+        def _worker():
+            try:
+                from avatar.servico_avatar import buscar_trajetoria
+                entry_dir = BASE_DIR / "avatar" / "entry"
+                traj_path = buscar_trajetoria(trajectory_ref, entry_dir)
+                candidatos_py = [
+                    BASE_DIR / ".venv" / "blender" / "bin" / "python",
+                    BASE_DIR / ".venv" / "blender" / "Scripts" / "python.exe",
+                    BASE_DIR / "envs" / "blender" / "bin" / "python",
+                    BASE_DIR / "envs" / "blender" / "Scripts" / "python.exe",
+                ]
+                py_blender = next((str(p) for p in candidatos_py if p.exists() or p.is_symlink()), None)
+                if py_blender and traj_path.is_file():
+                    cmd = [py_blender, str(BASE_DIR / "avatar" / "generate_video.py"), "--arquivo", str(traj_path)]
+                    subprocess.run(cmd, timeout=30, capture_output=True, text=True)
+            except Exception as exc:
+                log.warning("Falha ao processar trajectory_ref '%s' do S6: %s", trajectory_ref, exc)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def ingest_ods_event(self, envelope: Dict[str, Any]) -> Dict[str, Any]:
         """Processa um envelope ODS recebido diretamente via HTTP (fallback quando Kafka está offline)."""
         raw_bytes = json.dumps(envelope, ensure_ascii=False).encode("utf-8")
         res = self.worker.process_message(raw_bytes)
         if res is not None:
+            if isinstance(res, dict) and res.get("trajectory_ref"):
+                self._handle_s6_reply_trajectory(res["trajectory_ref"])
             with self._lock:
                 self.recent_events.insert(0, {
                     "timestamp": time.strftime("%H:%M:%S"),

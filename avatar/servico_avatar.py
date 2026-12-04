@@ -115,6 +115,34 @@ def buscar_trajetoria(ref: str, entry_dir: Path) -> Path:
             alvo.write_bytes(resp.read())
         return alvo
 
+    # 3) Copia direta do container S6 via docker cp (ex: S6_CONTAINER=ods-s6:...)
+    s6_container = os.environ.get("S6_CONTAINER", "").strip()
+    if s6_container:
+        container_name = s6_container.split(":", 1)[0]
+        caminhos_container = []
+        if ref.startswith("/"):
+            caminhos_container.append(ref)
+        env_dir = os.environ.get("S6_TRAJECTORY_DIR", "").strip()
+        if env_dir:
+            caminhos_container.append(f"{env_dir.rstrip('/')}/{nome}")
+        for pasta_padrao in ("/app/trajectories", "/app/data/trajectories", "/trajectories", "/tmp/trajectories"):
+            caminhos_container.append(f"{pasta_padrao}/{nome}")
+
+        for c_ref in (container_name, s6_container):
+            for c_path in caminhos_container:
+                try:
+                    proc = subprocess.run(
+                        ["docker", "cp", f"{c_ref}:{c_path}", str(alvo)],
+                        capture_output=True,
+                        text=True,
+                        timeout=15,
+                    )
+                    if proc.returncode == 0 and alvo.is_file():
+                        log.info("Trajetoria copiada do container %s (%s) para %s", c_ref, c_path, alvo)
+                        return alvo
+                except Exception:
+                    pass
+
     # 3) Fallback Mock local: gera o JSON de trajetoria em `entry_dir` caso venha de reply sem servidor S6 local
     try:
         from mock_s6_e_i4 import MockS6AndI4Service

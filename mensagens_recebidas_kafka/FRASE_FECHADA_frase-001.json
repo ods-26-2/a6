@@ -3,12 +3,12 @@
   "session_id": "web-realtime-session",
   "signer_id": "signer-01",
   "close_reason": "Silêncio/inatividade de 3.5s (fim da frase detectado)",
-  "started_at": "2026-12-03T16:44:09.325Z",
-  "ended_at": "2026-12-03T16:44:13.425Z",
+  "started_at": "2026-12-04T11:21:40.805Z",
+  "ended_at": "2026-12-04T11:21:44.905Z",
   "raw_gloss_sequence": [
     "ALUNO",
-    "ESTUDAR",
-    "HOJE"
+    "HOJE",
+    "ESTUDAR"
   ],
   "grammatical_gloss_sequence": [
     "HOJE",
@@ -36,18 +36,8 @@
       "needs_suggestion": false,
       "top_suggestion": null,
       "alternatives": [],
-      "start_at": "2026-12-03T16:44:09.325Z",
-      "end_at": "2026-12-03T16:44:10.425Z"
-    },
-    {
-      "gloss": "ESTUDAR",
-      "category": "VERBO",
-      "confidence": 0.89,
-      "needs_suggestion": false,
-      "top_suggestion": null,
-      "alternatives": [],
-      "start_at": "2026-12-03T16:44:10.825Z",
-      "end_at": "2026-12-03T16:44:11.925Z"
+      "start_at": "2026-12-04T11:21:40.805Z",
+      "end_at": "2026-12-04T11:21:41.905Z"
     },
     {
       "gloss": "HOJE",
@@ -69,8 +59,18 @@
           "source": "i4_alternatives"
         }
       ],
-      "start_at": "2026-12-03T16:44:12.325Z",
-      "end_at": "2026-12-03T16:44:13.425Z"
+      "start_at": "2026-12-04T11:21:42.305Z",
+      "end_at": "2026-12-04T11:21:43.405Z"
+    },
+    {
+      "gloss": "ESTUDAR",
+      "category": "VERBO",
+      "confidence": 0.89,
+      "needs_suggestion": false,
+      "top_suggestion": null,
+      "alternatives": [],
+      "start_at": "2026-12-04T11:21:43.805Z",
+      "end_at": "2026-12-04T11:21:44.905Z"
     }
   ]
 }
