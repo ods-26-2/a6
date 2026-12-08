@@ -50,8 +50,10 @@ from kafka_integration import (
     TOPIC_I4_CAPTURE_RPL,
     TOPIC_S6_SYNTHESIS_CMD,
     TOPIC_S6_SYNTHESIS_RPL,
+    TOPIC_S6_SYNTHESIS_TRAJ,
     build_ods_envelope,
     get_bootstrap_servers,
+    utc_iso,
     validate_ods_envelope,
 )
 from sugestao_correcao_pipeline import LibrasCorrectionPipeline, normalize_gloss
@@ -261,14 +263,19 @@ class MockS6AndI4Service:
                 # Com mirror=True no generate_video.py, left_hand mapeia para a mão DIREITA (dominante) do avatar,
                 # enquanto right_hand=None mantém o braço ESQUERDO relaxado ao lado do corpo.
                 frames_out.append({
+                    "frame_index": len(frames_out),
+                    "pose": [],
                     "body": [],
                     "left_hand": cur_dom,
                     "right_hand": cur_sec,
+                    "face": [],
                     "maos": cur_maos,
                     "corpo": [],
                 })
 
+        traj_id = file_id.replace(".json", "").replace("traj_", "")
         trajectory_doc = {
+            "trajectory_id": traj_id,
             "fps": effective_fps,
             "frame_count": len(frames_out),
             "coordinates": "NORMALIZED",
@@ -433,6 +440,7 @@ class MockS6AndI4Service:
         self._producer = Producer({
             "bootstrap.servers": self.bootstrap,
             "linger.ms": 10,
+            "message.max.bytes": 10_485_760,
         })
         topics = [TOPIC_S6_SYNTHESIS_CMD, TOPIC_I4_CAPTURE_CMD]
         self._consumer.subscribe(topics)
@@ -473,6 +481,45 @@ class MockS6AndI4Service:
                 correlation_id=mid,
                 payload=reply_payload,
             )
+            # Também publica a trajetória diretamente no barramento (`ods.s6.synthesis.trajectory`)
+            if reply_payload.get("status") == "OK" and reply_payload.get("trajectory_ref"):
+                t_file = reply_payload["trajectory_ref"].split("/")[-1]
+                t_path = self.trajectory_dir / t_file
+                if t_path.is_file():
+                    try:
+                        t_doc = json.loads(t_path.read_text(encoding="utf-8"))
+                        now_iso = utc_iso()
+                        traj_env = {
+                            "message_type": "event",
+                            "message_id": str(uuid.uuid4()),
+                            "schema": TOPIC_S6_SYNTHESIS_TRAJ,
+                            "schema_version": "1.0",
+                            "producer": "S6",
+                            "published_at": now_iso,
+                            "captured_at": now_iso,
+                            "session_id": session_id or "default_session",
+                            "sequence": 0,
+                            "payload": {
+                                "trajectory_id": t_doc.get("trajectory_id", t_path.stem),
+                                "fps": t_doc.get("fps", reply_payload.get("fps", 25.0)),
+                                "frame_count": t_doc.get("frame_count", len(t_doc.get("frames", []))),
+                                "duration_ms": reply_payload.get("duration_ms", 0),
+                                "coordinates": t_doc.get("coordinates", "NORMALIZED"),
+                                "frames": [
+                                    {
+                                        "frame_index": idx,
+                                        "pose": f.get("pose") or f.get("body") or [],
+                                        "left_hand": f.get("left_hand"),
+                                        "right_hand": f.get("right_hand"),
+                                        "face": f.get("face") or [],
+                                    }
+                                    for idx, f in enumerate(t_doc.get("frames", []))
+                                ],
+                            },
+                        }
+                        self._publish_reply(traj_env)
+                    except Exception as exc:
+                        log.warning("Falha ao publicar ods.s6.synthesis.trajectory no Mock: %s", exc)
         elif schema == TOPIC_I4_CAPTURE_CMD:
             reply_payload = self.handle_i4_capture_command(msg)
             reply_env = build_ods_envelope(

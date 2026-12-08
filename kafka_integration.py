@@ -28,13 +28,14 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 try:
-    from confluent_kafka import Consumer, KafkaError, Producer
+    from confluent_kafka import Consumer, KafkaError, Producer, TopicPartition
     HAS_CONFLUENT_KAFKA = True
 except ImportError:
     HAS_CONFLUENT_KAFKA = False
     Consumer = None
     KafkaError = None
     Producer = None
+    TopicPartition = None
 
 from sugestao_correcao_pipeline import LibrasCorrectionPipeline, normalize_gloss
 
@@ -44,7 +45,7 @@ logging.basicConfig(
 )
 log = logging.getLogger("a6.libras.kafka")
 
-DEFAULT_BOOTSTRAP = "200.17.66.56:9093"
+DEFAULT_BOOTSTRAP = "172.18.4.56:9093"
 DEFAULT_GROUP_ID = "A6-libras-correcao"
 PRODUCER_ID = "A6"
 SCHEMA_VERSION = "1.0"
@@ -56,12 +57,14 @@ TOPIC_I4_CAPTURE_CMD = "ods.i4.lexicon_capture.command"
 TOPIC_I4_CAPTURE_RPL = "ods.i4.lexicon_capture.reply"
 TOPIC_S6_SYNTHESIS_CMD = "ods.s6.synthesis.command"
 TOPIC_S6_SYNTHESIS_RPL = "ods.s6.synthesis.reply"
+TOPIC_S6_SYNTHESIS_TRAJ = "ods.s6.synthesis.trajectory"
 
 
 def get_bootstrap_servers() -> str:
     return (
         os.environ.get("KAFKA_BOOTSTRAP_SERVERS")
         or os.environ.get("ODS_KAFKA_BOOTSTRAP")
+        or os.environ.get("P4_KAFKA_BOOTSTRAP_SERVERS")
         or DEFAULT_BOOTSTRAP
     )
 
@@ -512,20 +515,73 @@ class LibrasCorrectionKafkaWorker:
         else:
             log.info("Mensagem publicada em [%s] (offset: %s)", msg.topic(), msg.offset())
 
+    def _recover_last_session_started(self):
+        """Recupera o último `ods.session.started` caso o P4 tenha sido iniciado antes do A6."""
+        if not HAS_CONFLUENT_KAFKA or TopicPartition is None:
+            return
+        tmp_consumer = None
+        try:
+            tmp_consumer = Consumer({
+                "bootstrap.servers": self.bootstrap,
+                "group.id": f"{self.group_id}-session-init-{uuid.uuid4().hex[:6]}",
+                "enable.auto.commit": False,
+            })
+            tp = TopicPartition(TOPIC_SESSION_STARTED, 0)
+            low, high = tmp_consumer.get_watermark_offsets(tp, timeout=2.5)
+            if high > low:
+                tmp_consumer.assign([TopicPartition(TOPIC_SESSION_STARTED, 0, high - 1)])
+                msg = tmp_consumer.poll(2.0)
+                if msg is not None and not msg.error():
+                    log.info("Recuperando última sessão ativa do tópico `%s`...", TOPIC_SESSION_STARTED)
+                    self.process_message(msg.value())
+        except Exception as exc:
+            log.debug("Sem sessão anterior para recuperar de %s: %s", TOPIC_SESSION_STARTED, exc)
+        finally:
+            if tmp_consumer is not None:
+                try:
+                    tmp_consumer.close()
+                except Exception:
+                    pass
+
     def initialize(self):
         if not HAS_CONFLUENT_KAFKA:
             raise ImportError("Instale confluent-kafka: pip install confluent-kafka")
 
         log.info("Conectando ao broker Kafka em %s (Group ID: %s)", self.bootstrap, self.group_id)
+        try:
+            from confluent_kafka.admin import AdminClient, NewTopic
+            adm = AdminClient({"bootstrap.servers": self.bootstrap})
+            futs = adm.create_topics([
+                NewTopic(
+                    TOPIC_S6_SYNTHESIS_TRAJ,
+                    num_partitions=1,
+                    replication_factor=1,
+                    config={"max.message.bytes": "10485760"},
+                )
+            ])
+            for _, fut in futs.items():
+                try:
+                    fut.result(timeout=3.0)
+                    log.info("Tópico `%s` criado no broker Kafka (max.message.bytes=10MB).", TOPIC_S6_SYNTHESIS_TRAJ)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
         self._consumer = Consumer({
             "bootstrap.servers": self.bootstrap,
             "group.id": self.group_id,
             "auto.offset.reset": os.environ.get("KAFKA_AUTO_OFFSET_RESET", "latest"),
             "enable.auto.commit": True,
+            "topic.metadata.refresh.interval.ms": 10_000,
+            # Suporta mensagens grandes de ods.s6.synthesis.trajectory (frames + face + pose + hands)
+            "fetch.message.max.bytes": 10_485_760,
+            "max.partition.fetch.bytes": 10_485_760,
         })
         self._producer = Producer({
             "bootstrap.servers": self.bootstrap,
             "linger.ms": 20,
+            "message.max.bytes": 10_485_760,
         })
 
         topics = [
@@ -533,10 +589,12 @@ class LibrasCorrectionKafkaWorker:
             TOPIC_I4_SIGN,
             TOPIC_I4_FACIAL_MARKER,
             TOPIC_S6_SYNTHESIS_RPL,
+            TOPIC_S6_SYNTHESIS_TRAJ,
             TOPIC_I4_CAPTURE_RPL,
         ]
         self._consumer.subscribe(topics)
         log.info("A6 inscrito nos tópicos: %s", topics)
+        threading.Thread(target=self._recover_last_session_started, daemon=True).start()
 
     def stop(self, *args, **kwargs):
         log.info("Encerrando serviço Kafka A6...")
@@ -627,11 +685,15 @@ class LibrasCorrectionKafkaWorker:
             published_at = evento.get("published_at") or payload.get("published_at") or started_at
             self.current_session = {
                 "session_id": session_id,
+                "source_id": payload.get("source_id") or evento.get("source_id"),
+                "producer": evento.get("producer"),
                 "started_at": started_at,
                 "published_at": published_at,
             }
             log.info(
-                "[SESSÃO INICIADA] `ods.session.started` | session_id=%s | published_at=%s",
+                "[SESSÃO INICIADA] `ods.session.started` | producer=%s | source_id=%s | session_id=%s | published_at=%s",
+                self.current_session["producer"],
+                self.current_session["source_id"],
                 session_id,
                 published_at,
             )
@@ -706,6 +768,52 @@ class LibrasCorrectionKafkaWorker:
             log.info("[I4 -> A6: MARCADOR FACIAL] Marcador='%s' (conf=%.2f) anexado à frase ativa", marker, conf)
             self._salvar_mensagem_recebida(evento, payload)
             return payload
+
+        # ---------------------------------------------------------------------
+        # Trajetória Completa no Barramento (`ods.s6.synthesis.trajectory`)
+        # ---------------------------------------------------------------------
+        elif schema == TOPIC_S6_SYNTHESIS_TRAJ:
+            trajectory_id = str(payload.get("trajectory_id") or mid)
+            safe_id = "".join(c for c in trajectory_id if c.isalnum() or c in ("-", "_")) or mid
+            frames = payload.get("frames") or []
+            fps = float(payload.get("fps") or 25.0)
+            frame_count = int(payload.get("frame_count") or len(frames))
+            duration_ms = payload.get("duration_ms")
+            coordinates = payload.get("coordinates", "NORMALIZED")
+
+            entry_dir = Path(__file__).parent / "avatar" / "entry"
+            entry_dir.mkdir(parents=True, exist_ok=True)
+            traj_filename = f"traj_{safe_id}.json"
+            traj_path = entry_dir / traj_filename
+
+            traj_doc = {
+                "trajectory_id": trajectory_id,
+                "fps": fps,
+                "frame_count": frame_count,
+                "duration_ms": duration_ms,
+                "coordinates": coordinates,
+                "sequence": evento.get("sequence", 0),
+                "session_id": session_id,
+                "frames": frames,
+            }
+            traj_path.write_text(json.dumps(traj_doc, ensure_ascii=False), encoding="utf-8")
+
+            summary = {
+                "schema": TOPIC_S6_SYNTHESIS_TRAJ,
+                "trajectory_id": trajectory_id,
+                "trajectory_file": str(traj_path),
+                "trajectory_filename": traj_filename,
+                "fps": fps,
+                "frame_count": frame_count,
+                "duration_ms": duration_ms,
+                "frames": frames,
+            }
+            log.info("========== [S6 -> A6: TRAJETÓRIA NO BARRAMENTO (`ods.s6.synthesis.trajectory`)] ==========")
+            log.info(" trajectory_id=%s | frames=%d | fps=%.1f | arquivo=%s",
+                     trajectory_id, len(frames), fps, traj_path.name)
+            self._salvar_mensagem_recebida(evento, {k: v for k, v in summary.items() if k != "frames"})
+            log.info("==========================================================================================")
+            return summary
 
         # ---------------------------------------------------------------------
         # Reply de Síntese (`ods.s6.synthesis.reply`)

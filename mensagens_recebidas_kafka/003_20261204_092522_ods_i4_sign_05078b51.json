@@ -1,0 +1,59 @@
+{
+  "received_at_local": "2026-12-04T09:25:22.686677",
+  "raw_kafka_envelope": {
+    "message_id": "05078b51-0a5e-4cc8-82be-d9cd32b8a9c3",
+    "message_type": "event",
+    "schema": "ods.i4.sign",
+    "schema_version": "1.0",
+    "producer": "I4",
+    "published_at": "2026-12-04T12:25:22.684Z",
+    "occurred_at": "2026-12-04T12:25:22.684Z",
+    "payload": {
+      "sign": "ESTUDAR",
+      "confidence": 0.89,
+      "start_at": "2026-12-04T12:25:22.420Z",
+      "end_at": "2026-12-04T12:25:23.620Z",
+      "alternatives": [],
+      "signer_id": "signer-01"
+    },
+    "session_id": "sessao-realtime-f0e2b0"
+  },
+  "a6_processed_result": {
+    "recognized_sign": "ESTUDAR",
+    "confidence": 0.89,
+    "in_lexicon": true,
+    "needs_correction_suggestion": false,
+    "status_message": "Sinal 'ESTUDAR' reconhecido com alta confiança (0.89).",
+    "suggested_alternatives": [],
+    "sentence_context": {
+      "accumulated_glosses": [
+        "ALUNO",
+        "ESTUDAR"
+      ],
+      "grammatical_order": [
+        "ALUNO",
+        "ESTUDAR"
+      ],
+      "was_reordered": false,
+      "portuguese_sentence": null,
+      "qwen3_generation": {
+        "status": "AGUARDANDO_FIM_DA_FRASE",
+        "model": null,
+        "error": null
+      }
+    },
+    "context_tracking": {
+      "context_id": "frase-001",
+      "switched_to_new_context": false,
+      "previous_closed_context": null,
+      "active_glosses_in_context": [
+        "ALUNO",
+        "ESTUDAR"
+      ],
+      "active_grammatical_order": [
+        "ALUNO",
+        "ESTUDAR"
+      ]
+    }
+  }
+}

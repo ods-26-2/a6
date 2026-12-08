@@ -1,0 +1,55 @@
+{
+  "received_at_local": "2026-12-04T09:39:58.213643",
+  "raw_kafka_envelope": {
+    "message_id": "7dfe0d70-bb45-435f-88d2-961d0d74d850",
+    "message_type": "event",
+    "schema": "ods.i4.sign",
+    "schema_version": "1.0",
+    "producer": "I4",
+    "published_at": "2026-12-04T12:39:58.208Z",
+    "occurred_at": "2026-12-04T12:39:58.208Z",
+    "payload": {
+      "sign": "ALUNO",
+      "confidence": 0.92,
+      "start_at": "2026-12-04T12:39:57.162Z",
+      "end_at": "2026-12-04T12:39:58.362Z",
+      "alternatives": [],
+      "signer_id": "signer-01"
+    },
+    "session_id": "sessao-realtime-633e2d"
+  },
+  "a6_processed_result": {
+    "recognized_sign": "ALUNO",
+    "confidence": 0.92,
+    "in_lexicon": true,
+    "needs_correction_suggestion": false,
+    "status_message": "Sinal 'ALUNO' reconhecido com alta confiança (0.92).",
+    "suggested_alternatives": [],
+    "sentence_context": {
+      "accumulated_glosses": [
+        "ALUNO"
+      ],
+      "grammatical_order": [
+        "ALUNO"
+      ],
+      "was_reordered": false,
+      "portuguese_sentence": null,
+      "qwen3_generation": {
+        "status": "AGUARDANDO_FIM_DA_FRASE",
+        "model": null,
+        "error": null
+      }
+    },
+    "context_tracking": {
+      "context_id": "frase-004",
+      "switched_to_new_context": false,
+      "previous_closed_context": null,
+      "active_glosses_in_context": [
+        "ALUNO"
+      ],
+      "active_grammatical_order": [
+        "ALUNO"
+      ]
+    }
+  }
+}

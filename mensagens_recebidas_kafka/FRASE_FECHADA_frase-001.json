@@ -1,14 +1,14 @@
 {
   "context_id": "frase-001",
-  "session_id": "web-realtime-session",
+  "session_id": "sessao-realtime-f0e2b0",
   "signer_id": "signer-01",
-  "close_reason": "Silêncio/inatividade de 3.5s (fim da frase detectado)",
-  "started_at": "2026-12-04T11:21:40.805Z",
-  "ended_at": "2026-12-04T11:21:44.905Z",
+  "close_reason": "Pausa longa entre sinais (5.50s >= 3.0s)",
+  "started_at": "2026-12-04T12:25:20.820Z",
+  "ended_at": "2026-12-04T12:25:25.020Z",
   "raw_gloss_sequence": [
     "ALUNO",
-    "HOJE",
-    "ESTUDAR"
+    "ESTUDAR",
+    "HOJE"
   ],
   "grammatical_gloss_sequence": [
     "HOJE",
@@ -36,31 +36,8 @@
       "needs_suggestion": false,
       "top_suggestion": null,
       "alternatives": [],
-      "start_at": "2026-12-04T11:21:40.805Z",
-      "end_at": "2026-12-04T11:21:41.905Z"
-    },
-    {
-      "gloss": "HOJE",
-      "category": "TEMPO",
-      "confidence": 0.56,
-      "needs_suggestion": false,
-      "top_suggestion": "HOJE",
-      "alternatives": [
-        {
-          "gloss": "HOJE",
-          "confidence": 0.35,
-          "in_lexicon": true,
-          "source": "i4_alternatives"
-        },
-        {
-          "gloss": "AMANHA",
-          "confidence": 0.09,
-          "in_lexicon": true,
-          "source": "i4_alternatives"
-        }
-      ],
-      "start_at": "2026-12-04T11:21:42.305Z",
-      "end_at": "2026-12-04T11:21:43.405Z"
+      "start_at": "2026-12-04T12:25:20.820Z",
+      "end_at": "2026-12-04T12:25:22.020Z"
     },
     {
       "gloss": "ESTUDAR",
@@ -69,8 +46,31 @@
       "needs_suggestion": false,
       "top_suggestion": null,
       "alternatives": [],
-      "start_at": "2026-12-04T11:21:43.805Z",
-      "end_at": "2026-12-04T11:21:44.905Z"
+      "start_at": "2026-12-04T12:25:22.420Z",
+      "end_at": "2026-12-04T12:25:23.620Z"
+    },
+    {
+      "gloss": "HOJE",
+      "category": "TEMPO",
+      "confidence": 0.52,
+      "needs_suggestion": false,
+      "top_suggestion": "HOJE",
+      "alternatives": [
+        {
+          "gloss": "HOJE",
+          "confidence": 0.38,
+          "in_lexicon": true,
+          "source": "i4_alternatives"
+        },
+        {
+          "gloss": "AMANHA",
+          "confidence": 0.1,
+          "in_lexicon": true,
+          "source": "i4_alternatives"
+        }
+      ],
+      "start_at": "2026-12-04T12:25:23.920Z",
+      "end_at": "2026-12-04T12:25:25.020Z"
     }
   ]
 }

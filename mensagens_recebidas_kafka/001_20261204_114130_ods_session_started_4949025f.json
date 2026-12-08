@@ -1,0 +1,31 @@
+{
+  "received_at_local": "2026-12-04T11:41:30.246951",
+  "raw_kafka_envelope": {
+    "message_type": "event",
+    "message_id": "4949025f-d6b1-443d-abb6-c5241ab6e1fb",
+    "schema": "ods.session.started",
+    "schema_version": "1.0",
+    "producer": "P6",
+    "source_id": "cam-epi",
+    "published_at": "2026-12-04T14:24:24.679568Z",
+    "captured_at": "2026-12-04T14:24:24.679504Z",
+    "session_id": "01c34715-bee7-423d-b1f1-ec8a1a938108",
+    "sequence": 0,
+    "payload": {
+      "mode": "REPLAY",
+      "started_at": "2026-12-04T14:24:24.679504Z",
+      "sources": [
+        "cam-epi"
+      ],
+      "recording_id": "rec-epi-01",
+      "reason": "START"
+    }
+  },
+  "a6_processed_result": {
+    "session_id": "01c34715-bee7-423d-b1f1-ec8a1a938108",
+    "source_id": "cam-epi",
+    "producer": "P6",
+    "started_at": "2026-12-04T14:24:24.679504Z",
+    "published_at": "2026-12-04T14:24:24.679568Z"
+  }
+}

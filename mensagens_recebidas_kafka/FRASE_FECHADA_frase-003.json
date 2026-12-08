@@ -1,63 +1,50 @@
 {
   "context_id": "frase-003",
-  "session_id": "sessao-realtime-7b7245",
+  "session_id": "web-realtime-session",
   "signer_id": "signer-01",
   "close_reason": "Silêncio/inatividade de 3.5s (fim da frase detectado)",
-  "started_at": "2026-12-03T16:44:44.688Z",
-  "ended_at": "2026-12-03T16:44:48.788Z",
+  "started_at": "2026-12-04T12:33:05.960Z",
+  "ended_at": "2026-12-04T12:33:07.060Z",
   "raw_gloss_sequence": [
-    "VOCE",
-    "SUCO",
-    "QUERER"
+    "AMANHA"
   ],
   "grammatical_gloss_sequence": [
-    "VOCE",
-    "SUCO",
-    "QUERER"
+    "AMANHA"
   ],
   "suggested_corrected_sentence": [
-    "VOCE",
-    "SUCO",
-    "QUERER"
+    "AMANHA"
   ],
   "was_syntactically_reordered": false,
   "had_low_confidence_replacements": false,
-  "portuguese_sentence": "Você quer suco?",
+  "portuguese_sentence": "Amanha.",
   "qwen_status": "OK",
   "qwen_error": null,
   "facial_markers": [
-    "INTERROGATIVA_SN"
+    "NEUTRO"
   ],
   "signs_detail": [
     {
-      "gloss": "VOCE",
-      "category": "SUJEITO",
-      "confidence": 0.94,
+      "gloss": "AMANHA",
+      "category": "TEMPO",
+      "confidence": 0.56,
       "needs_suggestion": false,
-      "top_suggestion": null,
-      "alternatives": [],
-      "start_at": "2026-12-03T16:44:44.688Z",
-      "end_at": "2026-12-03T16:44:45.788Z"
-    },
-    {
-      "gloss": "SUCO",
-      "category": "OBJETO",
-      "confidence": 0.88,
-      "needs_suggestion": false,
-      "top_suggestion": null,
-      "alternatives": [],
-      "start_at": "2026-12-03T16:44:46.188Z",
-      "end_at": "2026-12-03T16:44:47.288Z"
-    },
-    {
-      "gloss": "QUERER",
-      "category": "VERBO",
-      "confidence": 0.9,
-      "needs_suggestion": false,
-      "top_suggestion": null,
-      "alternatives": [],
-      "start_at": "2026-12-03T16:44:47.588Z",
-      "end_at": "2026-12-03T16:44:48.788Z"
+      "top_suggestion": "HOJE",
+      "alternatives": [
+        {
+          "gloss": "HOJE",
+          "confidence": 0.35,
+          "in_lexicon": true,
+          "source": "i4_alternatives"
+        },
+        {
+          "gloss": "AMANHA",
+          "confidence": 0.09,
+          "in_lexicon": true,
+          "source": "i4_alternatives"
+        }
+      ],
+      "start_at": "2026-12-04T12:33:05.960Z",
+      "end_at": "2026-12-04T12:33:07.060Z"
     }
   ]
 }

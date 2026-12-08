@@ -1,0 +1,39 @@
+{
+  "received_at_local": "2026-12-04T11:41:46.222797",
+  "raw_kafka_envelope": {
+    "message_type": "reply",
+    "message_id": "6fcf983c-7385-4e26-8c64-5088c71387fd",
+    "schema": "ods.s6.synthesis.reply",
+    "schema_version": "1.0",
+    "producer": "S6",
+    "published_at": "2026-12-04T14:41:45.170Z",
+    "correlation_id": "5fbe619e-c5b8-4154-bf2e-fde92a33e33f",
+    "payload": {
+      "status": "OK",
+      "fps": 25.0,
+      "frame_count": 119,
+      "duration_ms": 4760,
+      "trajectory_id": "efd6e7f5-102a-49d4-b794-62e61cc7c454",
+      "segments": [
+        {
+          "sign": "AMARELO",
+          "start_ms": 0,
+          "end_ms": 4760,
+          "is_transition": false
+        }
+      ],
+      "facial_markers": [],
+      "unknown_signs": []
+    }
+  },
+  "a6_processed_result": {
+    "status": "OK",
+    "trajectory_ref": null,
+    "duration_ms": 4760,
+    "facial_markers": [],
+    "unknown_signs": [],
+    "ignored_stopwords": [],
+    "has_unknown_signs": false,
+    "suggestions_for_unknown_signs": {}
+  }
+}

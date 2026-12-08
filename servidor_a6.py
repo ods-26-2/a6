@@ -94,6 +94,8 @@ class A6ApplicationBackend:
         self.recent_events: List[Dict[str, Any]] = []
         self.synthesis_history: List[Dict[str, Any]] = []
         self.capture_history: List[Dict[str, Any]] = []
+        self.latest_s6_trajectory: Optional[Dict[str, Any]] = None
+        self.use_mock_neighbors = start_mock_neighbors
         self.kafka_connected = False
         self._lock = threading.Lock()
 
@@ -129,12 +131,15 @@ class A6ApplicationBackend:
                         continue
                     res = self.worker.process_message(msg.value())
                     if res is not None:
-                        if isinstance(res, dict) and res.get("trajectory_ref"):
+                        if isinstance(res, dict) and res.get("trajectory_file"):
+                            self._render_trajectory_file_async(Path(res["trajectory_file"]), res)
+                        elif isinstance(res, dict) and res.get("trajectory_ref"):
                             self._handle_s6_reply_trajectory(res["trajectory_ref"])
                         with self._lock:
+                            res_summary = {k: v for k, v in res.items() if k != "frames"} if isinstance(res, dict) else res
                             self.recent_events.insert(0, {
                                 "timestamp": time.strftime("%H:%M:%S"),
-                                "result": res,
+                                "result": res_summary,
                             })
                             self.recent_events = self.recent_events[:30]
             except Exception as exc:
@@ -194,7 +199,85 @@ class A6ApplicationBackend:
             except Exception as exc:
                 log.warning("Erro ao publicar no Kafka: %s", exc)
 
-        # Garante resposta imediata processando pelo handler S6 (real/mock)
+        # Se `--no-mock` estiver ativo, NUNCA cai no mock_service
+        if not self.use_mock_neighbors:
+            if not self.kafka_connected:
+                reply_payload = {
+                    "status": "ERRO_KAFKA_DESCONECTADO",
+                    "fps": 0.0,
+                    "frame_count": 0,
+                    "duration_ms": 0,
+                    "trajectory_ref": f"Kafka ({self.worker.bootstrap}) desconectado",
+                    "unknown_signs": [],
+                }
+                eval_reply = self.pipeline.evaluate_s6_synthesis_reply(reply_payload)
+                return {
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "preparation": prep,
+                    "s6_command_envelope": cmd_env,
+                    "s6_reply_payload": reply_payload,
+                    "s6_reply_evaluation": eval_reply,
+                    "trajectory_preview_frames": [],
+                    "trajectory_filename": "",
+                    "glb_url": None,
+                }
+
+            prev_key = self.latest_s6_trajectory.get("key") if self.latest_s6_trajectory else None
+            deadline = time.time() + 18.0
+            while time.time() < deadline:
+                cur = self.latest_s6_trajectory
+                if cur and cur.get("key") != prev_key:
+                    reply_payload = {
+                        "status": "OK",
+                        "fps": cur.get("fps", 25.0),
+                        "frame_count": cur.get("frame_count", 0),
+                        "duration_ms": cur.get("duration_ms", 0),
+                        "trajectory_ref": f"kafka://ods.s6.synthesis.trajectory/{cur.get('trajectory_id')}",
+                        "unknown_signs": [],
+                    }
+                    eval_reply = self.pipeline.evaluate_s6_synthesis_reply(reply_payload)
+                    record = {
+                        "timestamp": time.strftime("%H:%M:%S"),
+                        "preparation": prep,
+                        "s6_command_envelope": cmd_env,
+                        "s6_reply_payload": reply_payload,
+                        "s6_reply_evaluation": eval_reply,
+                        "trajectory_preview_frames": cur.get("preview_frames", []),
+                        "trajectory_filename": cur.get("trajectory_filename", ""),
+                        "glb_url": cur.get("glb_url"),
+                    }
+                    with self._lock:
+                        self.synthesis_history.insert(0, record)
+                        self.synthesis_history = self.synthesis_history[:15]
+                    return record
+                time.sleep(0.25)
+
+            # Caso o S6 real demore mais de 12s, o polling de `/api/state` atualizará o avatar assim que chegar
+            reply_payload = {
+                "status": "ENVIADO_AO_BARRAMENTO",
+                "fps": 25.0,
+                "frame_count": 0,
+                "duration_ms": 0,
+                "trajectory_ref": "aguardando ods.s6.synthesis.trajectory...",
+                "unknown_signs": [],
+            }
+            eval_reply = self.pipeline.evaluate_s6_synthesis_reply(reply_payload)
+            record = {
+                "timestamp": time.strftime("%H:%M:%S"),
+                "preparation": prep,
+                "s6_command_envelope": cmd_env,
+                "s6_reply_payload": reply_payload,
+                "s6_reply_evaluation": eval_reply,
+                "trajectory_preview_frames": [],
+                "trajectory_filename": "",
+                "glb_url": None,
+            }
+            with self._lock:
+                self.synthesis_history.insert(0, record)
+                self.synthesis_history = self.synthesis_history[:15]
+            return record
+
+        # Modo local/com mock: garante resposta imediata processando pelo handler S6
         reply_payload = self.mock_service.handle_s6_synthesis_command(cmd_env)
         eval_reply = self.pipeline.evaluate_s6_synthesis_reply(reply_payload)
 
@@ -357,13 +440,10 @@ class A6ApplicationBackend:
                 s["chosen_gloss"] = chosen_norm
         return {"status": "OK", "replaced": original_gloss, "with": chosen_gloss}
 
-    def _handle_s6_reply_trajectory(self, trajectory_ref: str):
-        """Copia a trajetória gerada pelo S6 (via pasta local, HTTP ou docker cp em S6_CONTAINER) e gera o .glb."""
+    def _render_trajectory_file_async(self, traj_path: Path, meta: Optional[Dict[str, Any]] = None):
+        """Gera o .glb a partir de um JSON de trajetória salvo em `avatar/entry/` e atualiza `latest_s6_trajectory`."""
         def _worker():
             try:
-                from avatar.servico_avatar import buscar_trajetoria
-                entry_dir = BASE_DIR / "avatar" / "entry"
-                traj_path = buscar_trajetoria(trajectory_ref, entry_dir)
                 candidatos_py = [
                     BASE_DIR / ".venv" / "blender" / "bin" / "python",
                     BASE_DIR / ".venv" / "blender" / "Scripts" / "python.exe",
@@ -371,11 +451,45 @@ class A6ApplicationBackend:
                     BASE_DIR / "envs" / "blender" / "Scripts" / "python.exe",
                 ]
                 py_blender = next((str(p) for p in candidatos_py if p.exists() or p.is_symlink()), None)
+                glb_url = "/avatar/saida/aluno_corrigido.glb"
                 if py_blender and traj_path.is_file():
                     cmd = [py_blender, str(BASE_DIR / "avatar" / "generate_video.py"), "--arquivo", str(traj_path)]
-                    subprocess.run(cmd, timeout=30, capture_output=True, text=True)
+                    proc = subprocess.run(cmd, timeout=45, capture_output=True, text=True)
+                    if proc.returncode == 0:
+                        target_glb = BASE_DIR / "avatar" / "saida" / f"{traj_path.stem}.glb"
+                        if target_glb.exists():
+                            glb_url = f"/avatar/saida/{traj_path.stem}.glb"
+                        else:
+                            glb_url = f"/avatar/saida/aluno_corrigido.glb?t={int(time.time() * 1000)}"
+                    else:
+                        log.warning("generate_video.py falhou (código %d): %s", proc.returncode, proc.stderr)
+                m = meta or {}
+                self.latest_s6_trajectory = {
+                    "key": f"{m.get('trajectory_id', traj_path.stem)}:{time.time()}",
+                    "trajectory_id": m.get("trajectory_id", traj_path.stem),
+                    "trajectory_filename": traj_path.name,
+                    "glb_url": glb_url,
+                    "fps": m.get("fps", 25.0),
+                    "frame_count": m.get("frame_count", len(m.get("frames", []))),
+                    "duration_ms": m.get("duration_ms"),
+                    "preview_frames": m.get("frames", []),
+                }
+                log.info("Avatar 3D atualizado pela trajetória do barramento: %s", glb_url)
             except Exception as exc:
-                log.warning("Falha ao processar trajectory_ref '%s' do S6: %s", trajectory_ref, exc)
+                log.warning("Falha ao renderizar trajetória '%s': %s", traj_path, exc)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _handle_s6_reply_trajectory(self, trajectory_ref: str):
+        """Copia a trajetória gerada pelo S6 (via pasta local, HTTP ou docker cp em S6_CONTAINER) e gera o .glb."""
+        def _worker():
+            try:
+                from avatar.servico_avatar import buscar_trajetoria
+                entry_dir = BASE_DIR / "avatar" / "entry"
+                traj_path = buscar_trajetoria(trajectory_ref, entry_dir, allow_mock=self.use_mock_neighbors)
+                self._render_trajectory_file_async(traj_path, {"trajectory_id": traj_path.stem})
+            except Exception as exc:
+                log.info("Reply S6 recebida ('%s'), aguardando trajetória completa em `ods.s6.synthesis.trajectory` (%s)", trajectory_ref, exc)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -384,15 +498,18 @@ class A6ApplicationBackend:
         raw_bytes = json.dumps(envelope, ensure_ascii=False).encode("utf-8")
         res = self.worker.process_message(raw_bytes)
         if res is not None:
-            if isinstance(res, dict) and res.get("trajectory_ref"):
+            if isinstance(res, dict) and res.get("trajectory_file"):
+                self._render_trajectory_file_async(Path(res["trajectory_file"]), res)
+            elif isinstance(res, dict) and res.get("trajectory_ref"):
                 self._handle_s6_reply_trajectory(res["trajectory_ref"])
             with self._lock:
+                res_summary = {k: v for k, v in res.items() if k != "frames"} if isinstance(res, dict) else res
                 self.recent_events.insert(0, {
                     "timestamp": time.strftime("%H:%M:%S"),
-                    "result": res,
+                    "result": res_summary,
                 })
                 self.recent_events = self.recent_events[:30]
-        return {"status": "OK", "result": res}
+        return {"status": "OK", "result": {k: v for k, v in res.items() if k != "frames"} if isinstance(res, dict) else res}
 
     def resolve_suggestion(
         self,
@@ -468,7 +585,24 @@ class A6ApplicationBackend:
 
     def get_video_path(self) -> Optional[Path]:
         raw = os.environ.get("A6_VIDEO_PATH", "avatar/saida/traj_f9b74625d5.mp4").strip()
-        candidates = [raw, "avatar/saida/traj_f9b74625d5.mp4", "avatar/saida/frase.mp4"]
+        candidates: List[str] = []
+
+        # Se a sessão ativa do P4 informou `source_id: "file_<nome>"` (ex: file_VER6), tenta achar o MP4 correspondente
+        sess = self.worker.current_session
+        source_id = str(sess.get("source_id") or "") if isinstance(sess, dict) else ""
+        if source_id.startswith("file_"):
+            stem = source_id[5:]
+            if stem:
+                video_dir = os.environ.get("A6_VIDEO_DIR", "").strip()
+                if video_dir:
+                    candidates.append(str(Path(video_dir) / f"{stem}.mp4"))
+                candidates.extend([
+                    f"videos/{stem}.mp4",
+                    f"../videos/{stem}.mp4",
+                    f"avatar/saida/{stem}.mp4",
+                ])
+
+        candidates.extend([raw, "avatar/saida/traj_f9b74625d5.mp4", "avatar/saida/frase.mp4"])
         for cand in candidates:
             if not cand:
                 continue
@@ -544,6 +678,7 @@ class A6ApplicationBackend:
             "closed_markers": self.pipeline.markers,
             "lexicon_signs": self.pipeline.lexicon_data.get("signs", []),
             "sessao_atual": self.worker.current_session,
+            "latest_s6_trajectory": self.latest_s6_trajectory,
             "pending_suggestions": [
                 s for s in self.worker.pending_suggestions if s.get("status") == "pending"
             ],
@@ -569,7 +704,7 @@ INDEX_HTML = """<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>A6 · Tradutor Bidirecional de LIBRAS & Avatar 3D</title>
+  <title>Tradutor Bidirecional de LIBRAS &amp; Intérprete 3D</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -1222,50 +1357,183 @@ INDEX_HTML = """<!DOCTYPE html>
     .suggestion-choice-btn:hover {
       background: rgba(56, 189, 248, 0.28);
     }
+
+    /* Controles do Player de Vídeo */
+    .video-controls-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 10px;
+      flex-wrap: wrap;
+    }
+    .video-btn-group {
+      display: flex;
+      gap: 8px;
+      flex: 1;
+    }
+    .video-ctrl-btn {
+      flex: 1;
+      padding: 8px 12px;
+      font-size: 0.82rem;
+      border-radius: 9px;
+      background: rgba(56, 189, 248, 0.14);
+      color: var(--primary);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      box-shadow: none;
+    }
+    .video-ctrl-btn:hover {
+      background: rgba(56, 189, 248, 0.26);
+    }
+
+    details.demo-panel {
+      background: var(--inset);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+    details.demo-panel summary {
+      cursor: pointer;
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--muted);
+      user-select: none;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    details.demo-panel summary::-webkit-details-marker { display: none; }
+    details.demo-panel[open] summary {
+      color: var(--text);
+      margin-bottom: 8px;
+    }
+
+    /* Popups de Erro e Alertas para o Cliente */
+    .popup-container {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      z-index: 10050;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-width: 400px;
+      width: calc(100% - 32px);
+      pointer-events: none;
+    }
+    .error-popup {
+      pointer-events: auto;
+      background: rgba(15, 23, 42, 0.97);
+      backdrop-filter: blur(14px);
+      border-radius: 14px;
+      padding: 14px 16px;
+      border: 1px solid rgba(248, 113, 113, 0.55);
+      box-shadow: 0 18px 40px -10px rgba(0, 0, 0, 0.75);
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      animation: popupSlideIn 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+      position: relative;
+      overflow: hidden;
+    }
+    .error-popup.warn {
+      border-color: rgba(251, 191, 36, 0.55);
+    }
+    .error-popup.info {
+      border-color: rgba(56, 189, 248, 0.55);
+    }
+    .error-popup-icon {
+      font-size: 1.25rem;
+      line-height: 1.2;
+      flex-shrink: 0;
+    }
+    .error-popup-body {
+      flex: 1;
+      min-width: 0;
+    }
+    .error-popup-title {
+      font-size: 0.9rem;
+      font-weight: 800;
+      color: #fecaca;
+      margin-bottom: 3px;
+    }
+    .error-popup.warn .error-popup-title { color: #fde68a; }
+    .error-popup.info .error-popup-title { color: #bae6fd; }
+    .error-popup-msg {
+      font-size: 0.81rem;
+      color: var(--text);
+      line-height: 1.45;
+      word-break: break-word;
+    }
+    .error-popup-close {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      font-size: 1rem;
+      padding: 2px 6px;
+      border-radius: 6px;
+      box-shadow: none;
+      cursor: pointer;
+      line-height: 1;
+    }
+    .error-popup-close:hover {
+      background: rgba(148, 163, 184, 0.16);
+      color: var(--text);
+      transform: none;
+    }
+    @keyframes popupSlideIn {
+      from { opacity: 0; transform: translateY(-10px) scale(0.97); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
   </style>
 </head>
 <body>
+  <!-- CONTAINER DE POPUPS DE ERRO / AVISO -->
+  <div id="popupContainer" class="popup-container" role="region" aria-live="assertive" aria-label="Notificações do sistema"></div>
+
   <div class="app-shell">
     <header>
       <div class="brand">
         <div class="brand-icon" aria-hidden="true">🤟</div>
         <div>
-          <h1>A6 · Tradutor Bidirecional de LIBRAS &amp; Avatar 3D</h1>
+          <h1>Tradutor Bidirecional de LIBRAS</h1>
           <div class="brand-sub">
-            Orquestração em tempo real via Kafka com <b>I4</b> (Visão) e <b>S6</b> (Síntese de Avatar) + Qwen3 4B
+            Comunicação acessível em tempo real entre Português e Língua Brasileira de Sinais com Intérprete 3D
           </div>
         </div>
       </div>
       <div class="header-badges">
-        <span id="kafkaBadge" class="badge"><span class="pulse-dot"></span> Kafka: verificando...</span>
-        <span id="lexiconBadge" class="badge ok">LEXICON: 100 sinais</span>
+        <span id="systemBadge" class="badge ok"><span class="pulse-dot"></span> Tradutor Online</span>
+        <span id="lexiconBadge" class="badge ok">📖 Vocabulário: 94 sinais</span>
       </div>
     </header>
 
     <div class="grid">
-      <!-- COLUNA 1: PORTUGUÊS -> LIBRAS (A6 -> S6) -->
+      <!-- COLUNA 1: PORTUGUÊS -> LIBRAS -->
       <section class="card">
         <div class="card-title">
-          <h2><span>💬</span> 1. Português ➔ LIBRAS</h2>
-          <span class="step-tag">Saída p/ Avatar S6</span>
+          <h2><span>💬</span> Português ➔ LIBRAS</h2>
+          <span class="step-tag">Texto para Sinais</span>
         </div>
 
         <div>
           <label for="ptInput">
-            <span>Frase em Português (ou glosas para validar)</span>
+            <span>Digite a frase em Português</span>
           </label>
           <input
             type="text"
             id="ptInput"
-            placeholder="Ex: Amanhã o estudante desejar estudar no colégio?"
-            value="Amanhã o estudante desejar estudar no colégio?"
+            placeholder="Ex: Bom dia, quero solicitar religar luz na rua"
+            value="Bom dia, quero solicitar religar luz na rua"
             onkeydown="if(event.key==='Enter') translatePtToLibras();"
           />
           <div class="quick-examples">
-            <span class="quick-label">Exemplos:</span>
-            <button type="button" class="chip-btn" onclick="useQuickPhrase('Amanhã o estudante desejar estudar no colégio?')">Estudante / Colégio</button>
-            <button type="button" class="chip-btn" onclick="useQuickPhrase('O aluno deseja ir ao banco amanhã?')">Ir ao Banco</button>
-            <button type="button" class="chip-btn" onclick="useQuickPhrase('Ontem professor ajudar amigo')">Ontem Professor</button>
+            <span class="quick-label">Sugestões:</span>
+            <button type="button" class="chip-btn" onclick="useQuickPhrase('Bom dia, quero solicitar religar luz na rua')">Religar luz</button>
+            <button type="button" class="chip-btn" onclick="useQuickPhrase('Boa tarde, informar energia oscilar somente alguns cômodos')">Energia instável</button>
+            <button type="button" class="chip-btn" onclick="useQuickPhrase('Por favor, quanto custa o serviço?')">Quanto custa?</button>
+            <button type="button" class="chip-btn" onclick="useQuickPhrase('Oi, tudo bem? Qual seu nome?')">Apresentação</button>
           </div>
         </div>
 
@@ -1288,123 +1556,134 @@ INDEX_HTML = """<!DOCTYPE html>
           <div class="box" style="padding:10px 12px;">
             <label for="markerSelect"><span>Expressão Facial</span></label>
             <select id="markerSelect">
-              <option value="AUTO">Automático pela Frase</option>
-              <option value="INTERROGATIVA_SN">INTERROGATIVA_SN</option>
-              <option value="INTERROGATIVA_QU">INTERROGATIVA_QU</option>
-              <option value="NEGACAO">NEGACAO</option>
-              <option value="AFIRMACAO">AFIRMACAO</option>
-              <option value="INTENSIDADE">INTENSIDADE</option>
-              <option value="NEUTRO">NEUTRO</option>
+              <option value="AUTO">Automática pela frase</option>
+              <option value="INTERROGATIVA_SN">Pergunta (Sim / Não)</option>
+              <option value="INTERROGATIVA_QU">Pergunta Aberta (Qual / Quanto / Cadê)</option>
+              <option value="NEGACAO">Negação</option>
+              <option value="AFIRMACAO">Afirmação</option>
+              <option value="INTENSIDADE">Ênfase / Exclamação</option>
+              <option value="NEUTRO">Neutra</option>
             </select>
           </div>
         </div>
 
         <div class="row">
           <button id="translateBtn" onclick="translatePtToLibras()" style="flex:2;">
-            🚀 Traduzir e Animar Avatar
+            🤟 Traduzir para LIBRAS
           </button>
           <button
+            type="button"
             class="secondary"
-            onclick="testUnknownSignFallback()"
-            title="Envia palavra fora do léxico sem substituir antes para testar unknown_signs do S6"
+            onclick="clearPtInput()"
+            title="Limpar campo de texto"
           >
-            Testar Fallback
+            🧹 Limpar
           </button>
         </div>
 
         <div id="s6ResultBox" class="box">
           <div style="color:var(--muted); text-align:center; padding:8px 0;">
-            Digite uma frase acima e clique em <b>Traduzir e Animar Avatar</b> para validar no léxico e sintetizar no S6.
+            Digite uma frase acima e clique em <b>Traduzir para LIBRAS</b> para visualizar os sinais no Intérprete 3D.
           </div>
         </div>
 
         <hr class="divider" />
 
         <div class="sub-section-title">
-          <span>🎥 Autoria de Léxico (Captura I4)</span>
-          <code>ods.i4.lexicon_capture</code>
+          <span>🎥 Cadastrar Novo Sinal no Vocabulário</span>
         </div>
         <div class="row">
-          <input type="text" id="captureInput" placeholder="Nova glosa (ex: PROFESSOR)" value="PROFESSOR" />
-          <button class="secondary" onclick="captureSignI4()" style="white-space:nowrap;">🎥 Capturar</button>
+          <input type="text" id="captureInput" placeholder="Nome do novo sinal (ex: ATENDIMENTO)" value="" />
+          <button class="secondary" onclick="captureSignI4()" style="white-space:nowrap;">🎥 Gravar Sinal</button>
         </div>
         <div id="captureBox" class="box" style="display:none;"></div>
       </section>
 
-      <!-- COLUNA 2: LIBRAS -> PORTUGUÊS (I4 -> A6 EM TEMPO REAL) -->
+      <!-- COLUNA 2: LIBRAS -> PORTUGUÊS -->
       <section class="card">
         <div class="card-title">
-          <h2><span>👁️</span> 2. LIBRAS ➔ Português</h2>
-          <span class="step-tag">Entrada I4 · Tempo Real</span>
+          <h2><span>👁️</span> LIBRAS ➔ Português</h2>
+          <span class="step-tag">Sinais para Texto</span>
         </div>
 
         <div class="section-subtitle">
-          Sinais com pausa &lt; 3.0s permanecem na <b>mesma frase</b>. Pausas &ge; 3.0s encerram a frase atual e iniciam um <b>novo contexto</b>.
+          Realize os sinais diante da câmera. Uma pausa natural de 3 segundos encerra a frase e apresenta a tradução em Português.
         </div>
 
         <div id="videoSyncBox" class="video-sync-box">
           <div class="box-header" style="margin-bottom:8px;">
-            <span>🎬 Vídeo da Câmera em Loop Sincronizado</span>
-            <span id="videoSyncBadge" class="badge">Aguardando sessão</span>
+            <span>🎬 Vídeo da Câmera</span>
+            <span id="videoSyncBadge" class="badge">Pronto</span>
           </div>
           <div class="video-stage-wrap">
-            <div class="video-paused-banner">⏸️ VÍDEO CONGELADO — AGUARDANDO SUA ESCOLHA ABAIXO</div>
-            <video id="jetsonVideo" autoplay muted loop playsinline></video>
+            <div class="video-paused-banner">⏸️ VÍDEO PAUSADO — CONFIRME O SINAL PARA CONTINUAR</div>
+            <video id="jetsonVideo" autoplay muted playsinline></video>
           </div>
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px; font-size:0.75rem; color:var(--muted); gap:8px; flex-wrap:wrap;">
-            <span id="videoSessionInfo">Sincronização automática via <code>ods.session.started</code> (atraso: 3s).</span>
+          <div class="video-controls-bar">
+            <div class="video-btn-group">
+              <button id="videoPauseBtn" type="button" class="video-ctrl-btn" onclick="toggleVideoPause()">
+                ⏸️ Pausar Vídeo
+              </button>
+              <button id="videoReplayBtn" type="button" class="video-ctrl-btn" onclick="replayVideo()">
+                🔄 Replay
+              </button>
+            </div>
             <code id="videoTimecode">▶ 0.0s / 0.0s</code>
           </div>
-        </div>
-
-        <div class="box">
-          <div class="box-header" style="margin-bottom:2px;">
-            <span>Simular Sinais de Visão (I4)</span>
-            <code>ods.i4.sign</code>
-          </div>
-          <div class="sim-grid">
-            <button class="secondary" onclick="sendI4Sign('ALUNO', 0.92, [], 'NEUTRO', 0.4)">
-              ➕ 'ALUNO' <span style="opacity:0.65;font-size:0.74rem;margin-left:auto;">92%</span>
-            </button>
-            <button class="secondary" onclick="sendI4Sign('ESTUDAR', 0.89, [], 'NEUTRO', 0.4)">
-              ➕ 'ESTUDAR' <span style="opacity:0.65;font-size:0.74rem;margin-left:auto;">89%</span>
-            </button>
-            <button class="warn-btn full-span" onclick="sendI4Sign('ONTEM', 0.56, [{sign:'HOJE',confidence:0.35},{sign:'AMANHA',confidence:0.09}], 'NEUTRO', 0.4)">
-              ⚠️ + 'ONTEM' (Baixa Conf. 56% ➔ Sugere 'HOJE')
-            </button>
-            <button onclick="sendI4Sign('VOCE', 0.94, [], 'INTERROGATIVA_SN', 5.0)">
-              ⏸️ Pausa 5s + 'VOCE'
-            </button>
-            <button class="ok-btn" onclick="closeSentenceNow()">
-              ✅ Fechar Frase Agora
-            </button>
+          <div id="videoSessionInfo" style="margin-top:6px; font-size:0.75rem; color:var(--muted);">
+            Reprodução única (sem repetição automática). Use Pausar ou Replay quando desejar.
           </div>
         </div>
 
         <div class="box" style="border-color: rgba(56, 189, 248, 0.25);">
           <div class="box-header" style="color:var(--primary);">
-            <span>🟢 Frase Ativa (Contexto Aberto)</span>
-            <span class="pulse-dot" style="color:var(--ok);"></span>
+            <span>🟢 Frase em Andamento</span>
+            <button type="button" class="ok-btn" style="padding:5px 10px; font-size:0.75rem;" onclick="closeSentenceNow()">
+              ✅ Concluir Frase
+            </button>
           </div>
-          <div id="activeContextBox">Nenhum sinal em aberto no momento.</div>
+          <div id="activeContextBox">Aguardando sinais em LIBRAS...</div>
         </div>
 
         <div class="box">
           <div class="box-header" style="color:var(--ok);">
-            <span>📚 Histórico de Frases Fechadas</span>
-            <code>FRASE_FECHADA_*.json</code>
+            <span>📚 Frases Traduzidas</span>
           </div>
-          <div id="closedSentencesBox" class="closed-scroll">Nenhuma frase fechada ainda.</div>
+          <div id="closedSentencesBox" class="closed-scroll">Nenhuma frase traduzida ainda.</div>
         </div>
+
+        <details class="demo-panel">
+          <summary>
+            <span>🧪 Testar Reconhecimento com Exemplos</span>
+            <span style="font-size:0.72rem;">▼</span>
+          </summary>
+          <div class="sim-grid">
+            <button class="secondary" onclick="sendI4Sign('BOM_DIA', 0.95, [], 'NEUTRO', 0.4)">
+              ➕ 'BOM DIA' <span style="opacity:0.65;font-size:0.74rem;margin-left:auto;">95%</span>
+            </button>
+            <button class="secondary" onclick="sendI4Sign('QUERO', 0.91, [], 'NEUTRO', 0.4)">
+              ➕ 'QUERO' <span style="opacity:0.65;font-size:0.74rem;margin-left:auto;">91%</span>
+            </button>
+            <button class="secondary" onclick="sendI4Sign('RELIGAR', 0.93, [], 'NEUTRO', 0.4)">
+              ➕ 'RELIGAR' <span style="opacity:0.65;font-size:0.74rem;margin-left:auto;">93%</span>
+            </button>
+            <button class="secondary" onclick="sendI4Sign('LUZ', 0.90, [], 'NEUTRO', 0.4)">
+              ➕ 'LUZ' <span style="opacity:0.65;font-size:0.74rem;margin-left:auto;">90%</span>
+            </button>
+            <button class="warn-btn full-span" onclick="sendI4Sign('OSCELAR', 0.56, [{sign:'FALTAR',confidence:0.34},{sign:'CAIR',confidence:0.10}], 'NEUTRO', 0.4)">
+              ⚠️ Testar Dúvida de Sinal ('OSCELAR' ➔ Sugere 'FALTAR')
+            </button>
+          </div>
+        </details>
       </section>
 
-      <!-- COLUNA 3: AVATAR 3D & TRAJETÓRIA S6 -->
+      <!-- COLUNA 3: INTÉRPRETE VIRTUAL 3D & MOVIMENTO ESPELHADO -->
       <section class="card avatar-col">
         <div class="card-title">
-          <h2><span>🤖</span> 3. Avatar 3D &amp; Trajetória</h2>
+          <h2><span>🤖</span> Intérprete Virtual 3D</h2>
           <select id="glbSelect" onchange="changeGlbModel(this.value)" style="width:auto; max-width:210px; padding:6px 10px; font-size:0.8rem;">
-            <option value="/avatar/saida/aluno_corrigido.glb">aluno_corrigido.glb (Animado)</option>
-            <option value="/avatar/ybot.glb">ybot.glb (Base)</option>
+            <option value="/avatar/saida/aluno_corrigido.glb">Animação Atual</option>
+            <option value="/avatar/ybot.glb">Posição Inicial</option>
           </select>
         </div>
 
@@ -1414,19 +1693,23 @@ INDEX_HTML = """<!DOCTYPE html>
             src="/avatar/saida/aluno_corrigido.glb"
             animation-name="ArmatureAction"
             camera-controls
-            autoplay
             shadow-intensity="1"
             ar>
           </model-viewer>
         </div>
 
-        <button type="button" class="replay-btn" onclick="replayAvatar()">
-          🔄 Replay da Animação (Tocar Novamente)
-        </button>
+        <div class="row">
+          <button id="avatarPauseBtn" type="button" class="replay-btn" style="flex:1;" onclick="toggleAvatarPause()">
+            ⏸️ Pausar Animação
+          </button>
+          <button type="button" class="replay-btn" style="flex:1;" onclick="replayAvatar()">
+            🔄 Replay da Animação
+          </button>
+        </div>
 
         <div class="box">
           <div class="box-header">
-            <span>📡 Telemetria da Trajetória 2D</span>
+            <span>✨ Prévia do Movimento (Espelhada)</span>
             <span id="trajStatus" class="badge">Pronto</span>
           </div>
           <canvas id="trajCanvas" width="420" height="190"></canvas>
@@ -1439,12 +1722,12 @@ INDEX_HTML = """<!DOCTYPE html>
 
         <div class="box">
           <div class="box-header">
-            <span>📖 Léxico Oficial A6 (100 Sinais)</span>
+            <span id="vocabBoxTitle">📖 Vocabulário Disponível (94 Sinais)</span>
           </div>
           <input
             type="text"
             id="lexiconFilter"
-            placeholder="Filtrar sinais (clique no sinal para inserir na frase)..."
+            placeholder="Buscar sinal no vocabulário (clique para inserir)..."
             oninput="filterLexicon(this.value)"
             style="padding:7px 10px; font-size:0.8rem; margin-bottom:8px;"
           />
@@ -1454,17 +1737,17 @@ INDEX_HTML = """<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- MODAL DE SUGESTÃO HUMANA (PAUSA AUTOMÁTICA DO VÍDEO) -->
+  <!-- MODAL DE CONFIRMAÇÃO DE SINAL -->
   <div id="suggestionModal" class="suggestion-modal-backdrop" role="dialog" aria-modal="true">
     <div class="suggestion-modal">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-        <h3 style="color:var(--warn); font-size:1.05rem;">⚠️ Confirmação de Sinal Necessária</h3>
-        <span id="modalConfBadge" class="badge warn">Baixa Confiança</span>
+        <h3 style="color:var(--warn); font-size:1.05rem;">⚠️ Confirmação de Sinal</h3>
+        <span id="modalConfBadge" class="badge warn">Confirmação</span>
       </div>
       <div id="modalDesc" style="font-size:0.88rem; color:var(--text);"></div>
       <div id="modalOptions" class="suggestion-options"></div>
       <div class="row" style="justify-content:flex-end; margin-top:4px;">
-        <button id="modalKeepBtn" type="button" class="secondary" style="flex:1;">Manter Original</button>
+        <button id="modalKeepBtn" type="button" class="secondary" style="flex:1;">Manter Sinal</button>
         <button id="modalIgnoreBtn" type="button" class="secondary" style="flex:1;">Ignorar e Continuar</button>
       </div>
     </div>
@@ -1474,47 +1757,221 @@ INDEX_HTML = """<!DOCTYPE html>
     let currentTrajFrames = [];
     let currentTrajIndex = 0;
     let currentSpeedFactor = 1.0;
+    let trajPaused = false;
+    let avatarPaused = false;
 
-    // Estado de sincronismo do vídeo Pseudo-P6 e pausa para decisão humana
+    // Estado do player de vídeo (sem loop infinito, com pausa manual e replay)
     const ATRASO_S = 3;
     let aguardandoEscolha = false;
+    let pausadoManual = false;
+    let videoFinalizado = false;
     let sessaoAtual = null;
+    let lastSyncedSessionId = null;
     let currentVideoId = null;
     let activeSuggestionId = null;
+    let lastRenderedTrajKey = null;
+    let consecutivePollErrors = 0;
+    let connectionErrorShown = false;
+    let lastVideoErrorSrc = null;
+
     const handledSuggestionIds = new Set();
+    const notifiedSentenceErrors = new Set();
+
+    const MARKER_LABELS = {
+      INTERROGATIVA_SN: 'Pergunta (Sim/Não)',
+      INTERROGATIVA_QU: 'Pergunta Aberta',
+      NEGACAO: 'Negação',
+      AFIRMACAO: 'Afirmação',
+      INTENSIDADE: 'Ênfase',
+      NEUTRO: 'Neutra'
+    };
+
+    function formatMarkerLabel(code) {
+      return MARKER_LABELS[code] || code || 'Neutra';
+    }
+
+    function formatGlossDisplay(gloss) {
+      return String(gloss || '').replace(/_/g, ' ');
+    }
+
+    // Sistema de Popups de Erro / Alerta amigáveis para o cliente
+    function showErrorPopup(title, message, type = 'error', timeoutMs = 7000) {
+      const container = document.getElementById('popupContainer');
+      if (!container) return;
+
+      // Evita duplicar exatamente o mesmo popup ainda aberto na tela
+      const existing = Array.from(container.querySelectorAll('.error-popup-title'))
+        .some(el => el.innerText === title && el.nextElementSibling && el.nextElementSibling.innerText === message);
+      if (existing) return;
+
+      const popup = document.createElement('div');
+      popup.className = `error-popup ${type === 'error' ? '' : type}`.trim();
+      const icon = type === 'warn' ? '⚠️' : (type === 'info' ? 'ℹ️' : '⛔');
+
+      const iconEl = document.createElement('div');
+      iconEl.className = 'error-popup-icon';
+      iconEl.innerText = icon;
+
+      const bodyEl = document.createElement('div');
+      bodyEl.className = 'error-popup-body';
+
+      const titleEl = document.createElement('div');
+      titleEl.className = 'error-popup-title';
+      titleEl.innerText = title;
+
+      const msgEl = document.createElement('div');
+      msgEl.className = 'error-popup-msg';
+      msgEl.innerText = message;
+
+      bodyEl.appendChild(titleEl);
+      bodyEl.appendChild(msgEl);
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'error-popup-close';
+      closeBtn.setAttribute('aria-label', 'Fechar alerta');
+      closeBtn.innerText = '✕';
+      closeBtn.onclick = () => popup.remove();
+
+      popup.appendChild(iconEl);
+      popup.appendChild(bodyEl);
+      popup.appendChild(closeBtn);
+      container.appendChild(popup);
+
+      if (timeoutMs > 0) {
+        let timer = setTimeout(() => popup.remove(), timeoutMs);
+        popup.addEventListener('mouseenter', () => clearTimeout(timer));
+        popup.addEventListener('mouseleave', () => {
+          timer = setTimeout(() => popup.remove(), 3500);
+        });
+      }
+    }
+
+    function updateVideoControlsUI() {
+      const video = document.getElementById('jetsonVideo');
+      const pauseBtn = document.getElementById('videoPauseBtn');
+      const badge = document.getElementById('videoSyncBadge');
+      if (!video) return;
+
+      if (pauseBtn) {
+        if (video.ended || videoFinalizado) {
+          pauseBtn.innerText = '▶️ Reproduzir Vídeo';
+        } else if (video.paused) {
+          pauseBtn.innerText = '▶️ Continuar Vídeo';
+        } else {
+          pauseBtn.innerText = '⏸️ Pausar Vídeo';
+        }
+      }
+
+      if (badge) {
+        if (aguardandoEscolha) {
+          badge.innerText = '⏸️ Aguardando confirmação';
+          badge.className = 'badge warn';
+        } else if (video.ended || videoFinalizado) {
+          badge.innerText = '⏹️ Concluído';
+          badge.className = 'badge';
+        } else if (video.paused) {
+          badge.innerText = '⏸️ Pausado';
+          badge.className = 'badge warn';
+        } else {
+          badge.innerText = '▶️ Em reprodução';
+          badge.className = 'badge ok';
+        }
+      }
+    }
+
+    function toggleVideoPause() {
+      const video = document.getElementById('jetsonVideo');
+      if (!video) return;
+      if (!video.src && !currentVideoId) {
+        showErrorPopup('Vídeo indisponível', 'Nenhum vídeo ativo foi carregado no momento para reprodução.', 'warn');
+        return;
+      }
+      if (aguardandoEscolha) {
+        showErrorPopup('Confirmação pendente', 'Escolha uma opção na janela de confirmação de sinal antes de retomar o vídeo.', 'warn');
+        return;
+      }
+
+      if (video.paused || video.ended) {
+        if (video.ended || videoFinalizado) {
+          video.currentTime = 0;
+          videoFinalizado = false;
+        }
+        pausadoManual = false;
+        video.play().catch(() => {
+          showErrorPopup('Falha na reprodução', 'Não foi possível iniciar a reprodução do vídeo.', 'error');
+        });
+      } else {
+        pausadoManual = true;
+        video.pause();
+      }
+      updateVideoControlsUI();
+    }
+
+    function replayVideo() {
+      const video = document.getElementById('jetsonVideo');
+      if (!video) return;
+      if (!video.src && !currentVideoId) {
+        showErrorPopup('Vídeo indisponível', 'Nenhum vídeo ativo foi encontrado para reiniciar.', 'warn');
+        return;
+      }
+      if (aguardandoEscolha) {
+        showErrorPopup('Confirmação pendente', 'Conclua a confirmação do sinal antes de reiniciar o vídeo.', 'warn');
+        return;
+      }
+      pausadoManual = false;
+      videoFinalizado = false;
+      video.currentTime = 0;
+      video.play().catch(() => {
+        showErrorPopup('Falha ao reiniciar vídeo', 'Não foi possível reproduzir o vídeo desde o início.', 'error');
+      });
+      updateVideoControlsUI();
+    }
 
     async function pollVideoEstado() {
       try {
         const res = await fetch('/video/estado');
+        if (!res.ok) return;
         const data = await res.json();
         const video = document.getElementById('jetsonVideo');
-        const badge = document.getElementById('videoSyncBadge');
         const info = document.getElementById('videoSessionInfo');
 
         if (data.video && data.video !== currentVideoId) {
           currentVideoId = data.video;
+          videoFinalizado = false;
+          pausadoManual = false;
           if (video) {
             video.src = `/video/arquivo?v=${encodeURIComponent(data.video)}`;
+            video.currentTime = 0;
+            video.play().catch(() => {});
           }
         }
 
         sessaoAtual = data.sessao || null;
-
-        if (badge) {
-          if (aguardandoEscolha) {
-            badge.innerText = '⏸️ Pausado (Decisão)';
-            badge.className = 'badge warn';
-          } else if (sessaoAtual && sessaoAtual.published_at) {
-            badge.innerText = `🟢 Sincronizado (${sessaoAtual.session_id})`;
-            badge.className = 'badge ok';
-          } else {
-            badge.innerText = 'Loop local (sem sessão)';
-            badge.className = 'badge';
+        if (sessaoAtual && sessaoAtual.session_id && sessaoAtual.session_id !== lastSyncedSessionId) {
+          lastSyncedSessionId = sessaoAtual.session_id;
+          // Quando uma nova sessão começa, reposiciona uma única vez (sem loop)
+          if (video && !aguardandoEscolha && !pausadoManual && sessaoAtual.published_at && video.duration) {
+            const pubMs = Date.parse(sessaoAtual.published_at);
+            if (!Number.isNaN(pubMs)) {
+              const decorrido = (Date.now() - pubMs) / 1000 - ATRASO_S;
+              if (decorrido >= 0 && decorrido < video.duration) {
+                videoFinalizado = false;
+                video.currentTime = decorrido;
+                video.play().catch(() => {});
+              }
+            }
           }
         }
-        if (info && sessaoAtual && sessaoAtual.published_at) {
-          info.innerHTML = `Sessão ativa: <code>${sessaoAtual.session_id}</code> | Início: <code>${sessaoAtual.started_at || sessaoAtual.published_at}</code>`;
+
+        if (info) {
+          if (sessaoAtual && sessaoAtual.published_at) {
+            info.innerText = 'Transmissão sincronizada ativa (reprodução única, sem loop automático).';
+          } else {
+            info.innerText = 'Reprodução única (sem repetição automática). Use Pausar ou Replay quando desejar.';
+          }
         }
+        updateVideoControlsUI();
       } catch (e) {}
     }
 
@@ -1531,38 +1988,33 @@ INDEX_HTML = """<!DOCTYPE html>
       if (vbox) vbox.classList.add('paused-state');
       const tc = document.getElementById('videoTimecode');
       if (tc && video) {
-        tc.innerText = `⏸ PAUSADO em ${(video.currentTime || 0).toFixed(1)}s / ${(video.duration || 0).toFixed(1)}s`;
+        tc.innerText = `⏸ ${(video.currentTime || 0).toFixed(1)}s / ${(video.duration || 0).toFixed(1)}s`;
       }
-      const badge = document.getElementById('videoSyncBadge');
-      if (badge) {
-        badge.innerText = '⏸️ Pausado (Decisão)';
-        badge.className = 'badge warn';
-      }
+      updateVideoControlsUI();
 
       const confPct = Math.round((sug.confidence || 0) * 100);
       const confBadge = document.getElementById('modalConfBadge');
       if (confBadge) {
-        confBadge.innerText = !sug.in_lexicon ? 'Fora do Léxico' : `Confiança ${confPct}%`;
+        confBadge.innerText = !sug.in_lexicon ? 'Sinal não cadastrado' : `Confiança ${confPct}%`;
       }
 
       const desc = document.getElementById('modalDesc');
       if (desc) {
-        desc.innerHTML = `O sinal <span class="pill" style="border-color:var(--danger);color:var(--danger);">${sug.original_gloss}</span> foi detectado no contexto <code>${sug.context_id}</code> com confiança de <b>${confPct}%</b>. Escolha a glosa correta para continuar:`;
+        desc.innerHTML = `O sinal <span class="pill" style="border-color:var(--danger);color:var(--danger);">${formatGlossDisplay(sug.original_gloss)}</span> foi identificado com baixa certeza (<b>${confPct}%</b>). Selecione o sinal desejado para continuar:`;
       }
 
       const optsBox = document.getElementById('modalOptions');
       if (optsBox) {
         const alts = sug.alternatives || [];
         if (alts.length === 0) {
-          optsBox.innerHTML = '<div style="color:var(--muted);font-size:0.84rem;">Nenhuma alternativa sugerida disponível.</div>';
+          optsBox.innerHTML = '<div style="color:var(--muted);font-size:0.84rem;">Nenhuma sugestão próxima encontrada no vocabulário.</div>';
         } else {
           optsBox.innerHTML = alts.map(a => {
             const pct = Math.round((a.confidence || 0) * 100);
-            const srcLabel = a.source ? ` · ${a.source}` : '';
             return `
               <button type="button" class="suggestion-choice-btn" onclick="chooseSuggestion('${sug.id}', '${a.gloss}', 'choose')">
-                <span>👉 Substituir por <b>${a.gloss}</b></span>
-                <span class="badge ok">${pct}%${srcLabel}</span>
+                <span>👉 Usar <b>${formatGlossDisplay(a.gloss)}</b></span>
+                <span class="badge ok">${pct}%</span>
               </button>
             `;
           }).join('');
@@ -1572,7 +2024,7 @@ INDEX_HTML = """<!DOCTYPE html>
       const keepBtn = document.getElementById('modalKeepBtn');
       const ignoreBtn = document.getElementById('modalIgnoreBtn');
       if (keepBtn) {
-        keepBtn.innerText = `Manter '${sug.original_gloss}'`;
+        keepBtn.innerText = `Manter '${formatGlossDisplay(sug.original_gloss)}'`;
         keepBtn.onclick = () => chooseSuggestion(sug.id, sug.original_gloss, 'keep');
       }
       if (ignoreBtn) {
@@ -1585,12 +2037,17 @@ INDEX_HTML = """<!DOCTYPE html>
 
     async function chooseSuggestion(suggestionId, chosenGloss, action) {
       try {
-        await fetch(`/sugestoes/${encodeURIComponent(suggestionId)}/escolher`, {
+        const res = await fetch(`/sugestoes/${encodeURIComponent(suggestionId)}/escolher`, {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({ chosen_gloss: chosenGloss, action: action || 'choose' })
         });
-      } catch (e) {}
+        if (!res.ok) {
+          showErrorPopup('Erro ao confirmar sinal', 'Não foi possível registrar sua escolha. Tente novamente.', 'error');
+        }
+      } catch (e) {
+        showErrorPopup('Erro de comunicação', 'Falha ao enviar a confirmação do sinal ao servidor.', 'error');
+      }
 
       handledSuggestionIds.add(suggestionId);
       activeSuggestionId = null;
@@ -1603,9 +2060,10 @@ INDEX_HTML = """<!DOCTYPE html>
       if (vbox) vbox.classList.remove('paused-state');
 
       const video = document.getElementById('jetsonVideo');
-      if (video) {
+      if (video && !pausadoManual && !videoFinalizado) {
         video.play().catch(() => {});
       }
+      updateVideoControlsUI();
       pollVideoEstado();
       fetchState();
     }
@@ -1618,11 +2076,20 @@ INDEX_HTML = """<!DOCTYPE html>
       }
     }
 
+    function clearPtInput() {
+      const inp = document.getElementById('ptInput');
+      if (inp) {
+        inp.value = '';
+        inp.focus();
+      }
+    }
+
     function appendGlossToInput(gloss) {
       const inp = document.getElementById('ptInput');
       if (!inp) return;
+      const phrasePart = formatGlossDisplay(gloss);
       const cur = inp.value.trim();
-      inp.value = cur ? `${cur} ${gloss}` : gloss;
+      inp.value = cur ? `${cur} ${phrasePart}` : phrasePart;
       inp.focus();
     }
 
@@ -1631,7 +2098,8 @@ INDEX_HTML = """<!DOCTYPE html>
       const pills = document.querySelectorAll('#lexiconPills .pill');
       pills.forEach(p => {
         const text = (p.innerText || '').toUpperCase();
-        p.style.display = (!q || text.includes(q)) ? 'inline-flex' : 'none';
+        const raw = (p.getAttribute('data-gloss') || '').toUpperCase();
+        p.style.display = (!q || text.includes(q) || raw.includes(q)) ? 'inline-flex' : 'none';
       });
     }
 
@@ -1641,33 +2109,69 @@ INDEX_HTML = """<!DOCTYPE html>
       if (viewer) viewer.timeScale = currentSpeedFactor;
     }
 
+    function toggleAvatarPause() {
+      const viewer = document.getElementById('avatarViewer');
+      const btn = document.getElementById('avatarPauseBtn');
+      if (!viewer) return;
+
+      if (!avatarPaused) {
+        avatarPaused = true;
+        trajPaused = true;
+        try { viewer.pause(); } catch (_) {}
+        if (btn) btn.innerText = '▶️ Continuar Animação';
+      } else {
+        avatarPaused = false;
+        trajPaused = false;
+        if (currentTrajFrames.length > 0 && currentTrajIndex >= currentTrajFrames.length - 1) {
+          currentTrajIndex = 0;
+        }
+        try { viewer.play({ repetitions: 1 }); } catch (e) { try { viewer.play(); } catch (_) {} }
+        if (btn) btn.innerText = '⏸️ Pausar Animação';
+      }
+    }
+
     function replayAvatar() {
       const viewer = document.getElementById('avatarViewer');
+      const btn = document.getElementById('avatarPauseBtn');
+      avatarPaused = false;
+      trajPaused = false;
+      currentTrajIndex = 0;
+      if (btn) btn.innerText = '⏸️ Pausar Animação';
       if (viewer) {
         viewer.currentTime = 0;
         try {
-          viewer.animationName = 'ArmatureAction';
+          const anims = viewer.availableAnimations || [];
+          if (anims.includes('ArmatureAction')) {
+            viewer.animationName = 'ArmatureAction';
+          } else if (anims.length > 0) {
+            viewer.animationName = anims[0];
+          }
           viewer.play({ repetitions: 1 });
         } catch (e) {
-          viewer.play();
+          try { viewer.play(); } catch (_) {}
         }
       }
     }
 
     function changeGlbModel(src) {
       const viewer = document.getElementById('avatarViewer');
+      avatarPaused = false;
+      trajPaused = false;
+      currentTrajIndex = 0;
+      const btn = document.getElementById('avatarPauseBtn');
+      if (btn) btn.innerText = '⏸️ Pausar Animação';
       if (viewer) {
         viewer.src = src;
         viewer.currentTime = 0;
         try {
           viewer.play({ repetitions: 1 });
         } catch (e) {
-          viewer.play();
+          try { viewer.play(); } catch (_) {}
         }
       }
     }
 
-    // Configura o model-viewer e o player de vídeo sincronizado (Pseudo-P6)
+    // Configura o Intérprete 3D e o Player de Vídeo (sem loop infinito)
     window.addEventListener('DOMContentLoaded', () => {
       const v = document.getElementById('avatarViewer');
       if (v) {
@@ -1680,28 +2184,52 @@ INDEX_HTML = """<!DOCTYPE html>
               v.animationName = anims[0];
             }
             v.currentTime = 0;
+            avatarPaused = false;
             v.play({ repetitions: 1 });
           } catch (e) {
             try { v.play(); } catch (_) {}
           }
         });
+        v.addEventListener('error', () => {
+          showErrorPopup(
+            'Erro ao carregar o Intérprete 3D',
+            'Não foi possível carregar o modelo de animação 3D. Tente traduzir novamente ou clicar em Replay.',
+            'error'
+          );
+        });
       }
 
       const video = document.getElementById('jetsonVideo');
       if (video) {
+        video.loop = false;
         video.addEventListener('timeupdate', () => {
           const tc = document.getElementById('videoTimecode');
           if (tc) {
-            const stIcon = video.paused ? '⏸ PAUSADO em' : '▶';
-            tc.innerText = `${stIcon} ${(video.currentTime || 0).toFixed(1)}s / ${(video.duration || 0).toFixed(1)}s`;
+            const dur = Number.isFinite(video.duration) ? video.duration : 0;
+            const stIcon = video.ended ? '⏹' : (video.paused ? '⏸' : '▶');
+            tc.innerText = `${stIcon} ${(video.currentTime || 0).toFixed(1)}s / ${dur.toFixed(1)}s`;
           }
-          if (aguardandoEscolha) return;
-          if (!sessaoAtual || !sessaoAtual.published_at || !video.duration || Number.isNaN(video.duration)) return;
-          const pubMs = Date.parse(sessaoAtual.published_at);
-          if (Number.isNaN(pubMs)) return;
-          const esperado = (((Date.now() - pubMs) / 1000 - ATRASO_S) % video.duration + video.duration) % video.duration;
-          if (!Number.isNaN(esperado) && Math.abs(video.currentTime - esperado) > 1) {
-            video.currentTime = esperado;
+        });
+        video.addEventListener('play', () => {
+          videoFinalizado = false;
+          updateVideoControlsUI();
+        });
+        video.addEventListener('pause', () => {
+          updateVideoControlsUI();
+        });
+        video.addEventListener('ended', () => {
+          videoFinalizado = true;
+          updateVideoControlsUI();
+        });
+        video.addEventListener('error', () => {
+          const srcAttr = video.getAttribute('src');
+          if (srcAttr && srcAttr !== lastVideoErrorSrc) {
+            lastVideoErrorSrc = srcAttr;
+            showErrorPopup(
+              'Não foi possível carregar o vídeo',
+              'O arquivo de vídeo da câmera não está disponível ou falhou ao carregar.',
+              'warn'
+            );
           }
         });
       }
@@ -1710,74 +2238,95 @@ INDEX_HTML = """<!DOCTYPE html>
     async function fetchState() {
       try {
         const res = await fetch('/api/state');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
 
-        const kb = document.getElementById('kafkaBadge');
-        kb.innerHTML = `<span class="pulse-dot"></span> Kafka (${data.kafka_broker}): ` + (data.kafka_connected ? 'Conectado' : 'Local/Mock');
-        kb.className = 'badge ' + (data.kafka_connected ? 'ok' : 'warn');
+        consecutivePollErrors = 0;
+        connectionErrorShown = false;
 
-        document.getElementById('lexiconBadge').innerText = `${data.lexicon_version} (${data.lexicon_count} sinais)`;
+        const sb = document.getElementById('systemBadge');
+        if (sb) {
+          sb.innerHTML = '<span class="pulse-dot"></span> Tradutor Online';
+          sb.className = 'badge ok';
+        }
 
-        // Renderiza LEXICON na primeira vez
+        const lexCount = data.lexicon_count || 94;
+        const lb = document.getElementById('lexiconBadge');
+        if (lb) lb.innerText = `📖 Vocabulário: ${lexCount} sinais`;
+        const vt = document.getElementById('vocabBoxTitle');
+        if (vt) vt.innerText = `📖 Vocabulário Disponível (${lexCount} Sinais)`;
+
+        // Renderiza o vocabulário na primeira vez
         const lexContainer = document.getElementById('lexiconPills');
-        if (lexContainer.children.length === 0 && data.lexicon_signs) {
+        if (lexContainer && lexContainer.children.length === 0 && data.lexicon_signs) {
           lexContainer.innerHTML = data.lexicon_signs.map(s =>
-            `<span class="pill lex-item" title="${s.category}: ${s.sequence_ref} (clique para adicionar)" onclick="appendGlossToInput('${s.gloss}')">${s.gloss}</span>`
+            `<span class="pill lex-item" data-gloss="${s.gloss}" title="Categoria: ${s.category} — Clique para inserir na frase" onclick="appendGlossToInput('${s.gloss}')">${formatGlossDisplay(s.gloss)}</span>`
           ).join('');
         }
 
-        // Contexto ativo
+        // Frase em andamento
         const actBox = document.getElementById('activeContextBox');
         if (!data.active_contexts || data.active_contexts.length === 0) {
-          actBox.innerHTML = '<span style="color:var(--muted);">Aguardando sinais de I4... (ou frase anterior já foi fechada por pausa)</span>';
+          actBox.innerHTML = '<span style="color:var(--muted);">Aguardando sinais em LIBRAS...</span>';
         } else {
           actBox.innerHTML = data.active_contexts.map(ctx => {
             const detailsHtml = ctx.signs_detail.map(sd => {
+              const pct = Math.round((sd.confidence || 0) * 100);
               if (sd.needs_suggestion && sd.alternatives && sd.alternatives.length > 0) {
                 const btns = sd.alternatives.map(a =>
-                  `<span class="pill sug" onclick="acceptSuggestion('${sd.gloss}', '${a.gloss}')" title="Clique para substituir por esta sugestão">👉 Sugestão: ${a.gloss} (${Math.round(a.confidence*100)}%)</span>`
+                  `<span class="pill sug" onclick="acceptSuggestion('${sd.gloss}', '${a.gloss}')" title="Clique para substituir por esta sugestão">👉 Sugestão: ${formatGlossDisplay(a.gloss)} (${Math.round(a.confidence*100)}%)</span>`
                 ).join(' ');
-                return `<div style="margin-top:6px;"><span class="pill" style="border-color:var(--danger);color:var(--danger);">${sd.gloss} (conf ${sd.confidence})</span> ${btns}</div>`;
+                return `<div style="margin-top:6px;"><span class="pill" style="border-color:var(--danger);color:var(--danger);">${formatGlossDisplay(sd.gloss)} (${pct}%)</span> ${btns}</div>`;
               }
-              return `<span class="pill gloss">${sd.gloss} (${sd.confidence})</span>`;
+              return `<span class="pill gloss">${formatGlossDisplay(sd.gloss)}</span>`;
             }).join(' ');
+
+            const markersLabel = (ctx.facial_markers || ['NEUTRO']).map(formatMarkerLabel).join(', ');
+            const orderLabel = (ctx.grammatical_order || []).map(formatGlossDisplay).join(' ➔ ');
 
             return `
               <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-                <div><b>Contexto:</b> <span class="badge">${ctx.context_id}</span></div>
-                <div><b>Marcadores:</b> <span class="pill marker">${ctx.facial_markers.join(', ')}</span></div>
+                <div><b>Expressão detectada:</b> <span class="pill marker">${markersLabel}</span></div>
               </div>
-              <div style="margin-top:8px;"><b>Sinais recebidos:</b><div class="pill-list" style="margin-top:4px;">${detailsHtml}</div></div>
-              <div style="margin-top:8px;"><b>Ordem Gramatical [T+S+O+V]:</b> <span class="pill gloss">${ctx.grammatical_order.join(' ➔ ')}</span></div>
-              <div style="margin-top:8px; font-size:0.78rem; color:var(--muted);">⏳ Aguardando fechamento da frase para gerar tradução completa com Qwen3 4B...</div>
+              <div style="margin-top:8px;"><b>Sinais identificados:</b><div class="pill-list" style="margin-top:4px;">${detailsHtml}</div></div>
+              <div style="margin-top:8px;"><b>Estrutura em LIBRAS:</b> <span class="pill gloss">${orderLabel}</span></div>
+              <div style="margin-top:8px; font-size:0.78rem; color:var(--muted);">⏳ Aguardando pausa para concluir a tradução em Português...</div>
             `;
           }).join('<hr class="divider"/>');
         }
 
-        // Frases fechadas
+        // Frases traduzidas
         const closedBox = document.getElementById('closedSentencesBox');
         if (!data.closed_sentences || data.closed_sentences.length === 0) {
-          closedBox.innerHTML = '<span style="color:var(--muted);">Nenhuma frase fechada ainda.</span>';
+          closedBox.innerHTML = '<span style="color:var(--muted);">Nenhuma frase traduzida ainda.</span>';
         } else {
           closedBox.innerHTML = data.closed_sentences.map(c => {
-            let qwenHtml = '';
+            let translationHtml = '';
             if (c.portuguese_sentence) {
-              qwenHtml = `<div class="ai-quote" style="margin-top:6px;padding:7px 10px;font-size:0.86rem;"><span class="ai-quote-label">Frase Completa · Qwen3 4B</span>“${c.portuguese_sentence}”</div>`;
+              translationHtml = `<div class="ai-quote" style="margin-top:6px;padding:8px 12px;font-size:0.9rem;"><span class="ai-quote-label">Tradução em Português</span>“${c.portuguese_sentence}”</div>`;
             } else if (c.qwen_status === 'GERANDO' || c.qwen_status === 'PENDENTE') {
-              qwenHtml = `<div style="margin-top:6px;font-size:0.8rem;color:var(--primary);">⏳ Gerando frase completa no Qwen3 4B...</div>`;
-            } else if (c.qwen_status === 'ERRO' && c.qwen_error) {
-              qwenHtml = `<div style="margin-top:6px;font-size:0.78rem;color:var(--danger);">⚠️ Falha Qwen3: ${c.qwen_error}</div>`;
+              translationHtml = `<div style="margin-top:6px;font-size:0.8rem;color:var(--primary);">⏳ Formando frase em Português...</div>`;
+            } else if (c.qwen_status === 'ERRO') {
+              if (c.context_id && !notifiedSentenceErrors.has(c.context_id)) {
+                notifiedSentenceErrors.add(c.context_id);
+                showErrorPopup(
+                  'Falha ao formar frase em Português',
+                  'Os sinais foram reconhecidos, mas não foi possível gerar a frase completa automaticamente.',
+                  'warn'
+                );
+              }
+              translationHtml = `<div style="margin-top:6px;font-size:0.78rem;color:var(--danger);">⚠️ Não foi possível gerar a frase completa para estes sinais.</div>`;
             }
+
+            const signsSeq = (c.raw_gloss_sequence || []).map(formatGlossDisplay).join(' · ');
+            const markersText = (c.facial_markers || ['NEUTRO']).map(formatMarkerLabel).join(', ');
+
             return `
               <div class="closed-item">
-                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
-                  <span class="badge ok">${c.context_id}</span>
-                  <span style="font-size:0.75rem;color:var(--muted);">${c.close_reason}</span>
-                </div>
-                <div style="margin-top:6px;"><b>Recebido:</b> <code>${c.raw_gloss_sequence.join(' ')}</code> ➔ <b>Libras:</b> <span class="pill gloss">${c.grammatical_gloss_sequence.join(' ')}</span></div>
-                ${c.had_low_confidence_replacements ? `<div style="margin-top:4px;color:var(--warn);font-size:0.8rem;">💡 <b>Sugestão disponível:</b> <code>${c.suggested_corrected_sentence.join(' ')}</code></div>` : ''}
-                ${qwenHtml}
-                <div style="font-size:0.76rem; color:var(--accent); margin-top:5px;">Marcadores Faciais: ${c.facial_markers.join(', ')}</div>
+                ${translationHtml}
+                <div style="margin-top:6px; font-size:0.8rem;"><b>Sinais reconhecidos:</b> <span class="pill gloss">${signsSeq}</span></div>
+                ${c.had_low_confidence_replacements ? `<div style="margin-top:4px;color:var(--warn);font-size:0.78rem;">💡 <b>Alternativa sugerida:</b> ${(c.suggested_corrected_sentence || []).map(formatGlossDisplay).join(' · ')}</div>` : ''}
+                <div style="font-size:0.75rem; color:var(--accent); margin-top:5px;">Expressão Facial: ${markersText}</div>
               </div>
             `;
           }).join('');
@@ -1789,17 +2338,80 @@ INDEX_HTML = """<!DOCTYPE html>
         if (nextPending && !aguardandoEscolha) {
           openSuggestionModal(nextPending);
         }
-      } catch (e) {}
+
+        // Atualiza o Intérprete 3D e o canvas espelhado quando chega uma nova animação
+        const s6Traj = data.latest_s6_trajectory;
+        if (s6Traj && s6Traj.key && s6Traj.key !== lastRenderedTrajKey) {
+          lastRenderedTrajKey = s6Traj.key;
+          if (s6Traj.preview_frames && s6Traj.preview_frames.length > 0) {
+            currentTrajFrames = s6Traj.preview_frames;
+            currentTrajIndex = 0;
+            trajPaused = false;
+            const statusEl = document.getElementById('trajStatus');
+            if (statusEl) statusEl.innerText = `Em reprodução (${currentTrajFrames.length} quadros)`;
+          }
+          if (s6Traj.glb_url) {
+            const viewer = document.getElementById('avatarViewer');
+            const glbSelect = document.getElementById('glbSelect');
+            if (glbSelect) {
+              let opt = Array.from(glbSelect.options).find(o => o.value === s6Traj.glb_url);
+              if (!opt) {
+                opt = document.createElement('option');
+                opt.value = s6Traj.glb_url;
+                opt.innerText = 'Última Tradução';
+                glbSelect.insertBefore(opt, glbSelect.firstChild);
+              }
+              glbSelect.value = s6Traj.glb_url;
+            }
+            if (viewer) {
+              avatarPaused = false;
+              const btn = document.getElementById('avatarPauseBtn');
+              if (btn) btn.innerText = '⏸️ Pausar Animação';
+              viewer.src = s6Traj.glb_url;
+              viewer.currentTime = 0;
+              try { viewer.play({ repetitions: 1 }); } catch (e) { viewer.play(); }
+            }
+          }
+        }
+      } catch (e) {
+        consecutivePollErrors += 1;
+        if (consecutivePollErrors >= 3) {
+          const sb = document.getElementById('systemBadge');
+          if (sb) {
+            sb.innerHTML = '<span class="pulse-dot"></span> Reconectando...';
+            sb.className = 'badge warn';
+          }
+          if (!connectionErrorShown) {
+            connectionErrorShown = true;
+            showErrorPopup(
+              'Conexão interrompida',
+              'Perdemos a comunicação com o servidor do tradutor. Tentando reconectar automaticamente...',
+              'error'
+            );
+          }
+        }
+      }
     }
 
     async function translatePtToLibras() {
-      const text = document.getElementById('ptInput').value;
+      const inp = document.getElementById('ptInput');
+      const text = (inp ? inp.value : '').trim();
+      if (!text) {
+        showErrorPopup(
+          'Digite uma frase para traduzir',
+          'O campo de texto está vazio. Escreva uma frase em Português ou clique em um sinal do vocabulário.',
+          'warn'
+        );
+        if (inp) inp.focus();
+        return;
+      }
+
       const speed = parseFloat(document.getElementById('speedInput').value) || 1.0;
       const marker = document.getElementById('markerSelect').value;
       const btn = document.getElementById('translateBtn');
       if (btn) {
         btn.disabled = true;
-        btn.innerText = "⏳ Sintetizando no S6 & Gerando Avatar 3D...";
+        btn.innerText = '⏳ Gerando animação em LIBRAS...';
       }
 
       try {
@@ -1808,82 +2420,135 @@ INDEX_HTML = """<!DOCTYPE html>
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({text, speed_factor: speed, explicit_marker: marker})
         });
+        if (!res.ok) {
+          throw new Error(`Erro HTTP ${res.status}`);
+        }
         const data = await res.json();
         renderS6Result(data);
+      } catch (err) {
+        showErrorPopup(
+          'Falha ao traduzir frase',
+          'Não foi possível processar a tradução no momento. Verifique sua conexão e tente novamente.',
+          'error'
+        );
       } finally {
         if (btn) {
           btn.disabled = false;
-          btn.innerText = "🚀 Traduzir e Animar Avatar";
+          btn.innerText = '🤟 Traduzir para LIBRAS';
         }
       }
     }
 
-    async function testUnknownSignFallback() {
-      const speed = parseFloat(document.getElementById('speedInput').value) || 1.0;
-      const res = await fetch('/api/translate', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          text: 'ALUNO ESTUDANTE_FORA_DO_LEXICO ESTUDAR',
-          speed_factor: speed,
-          force_raw_glosses: ['ALUNO', 'ESTUDANTE', 'ESTUDAR']
-        })
-      });
-      const data = await res.json();
-      renderS6Result(data);
-    }
-
     function renderS6Result(data) {
-      const prep = data.preparation;
-      const rpl = data.s6_reply_payload;
-      const ev = data.s6_reply_evaluation;
+      const prep = data.preparation || {};
+      const preVal = prep.pre_validation || {};
+      const cmdPayload = prep.s6_command_payload || {};
+      const rpl = data.s6_reply_payload || {};
+      const ev = data.s6_reply_evaluation || {};
+      const glossesList = cmdPayload.glosses || [];
 
-      let corrHtml = '<span style="color:var(--ok); font-weight:600;">✅ Todas as palavras pertencem ao LEXICON oficial de 100 sinais.</span>';
-      if (prep.pre_validation.word_corrections && prep.pre_validation.word_corrections.length > 0) {
-        corrHtml = prep.pre_validation.word_corrections.map(w => {
-          const alts = w.suggestions.map(s => `${s.gloss} (${Math.round(s.score*100)}%)`).join(', ');
-          return `<div style="margin-bottom:4px;">💡 <b>Pré-Validação em A6:</b> <code>"${w.original_word}"</code> fora do léxico ➔ substituída por <span class="pill gloss">${w.applied_gloss}</span> <small style="color:var(--muted);">(opções: ${alts})</small></div>`;
+      // Popups de erro / aviso conforme o resultado da tradução
+      if (rpl.status === 'ERRO_KAFKA_DESCONECTADO') {
+        showErrorPopup(
+          'Serviço de animação indisponível',
+          'O motor de geração de movimentos em LIBRAS está desconectado no momento. Tente novamente em instantes.',
+          'error'
+        );
+      } else if (rpl.status === 'ERROR') {
+        const errCode = (rpl.error && rpl.error.code) || '';
+        if (errCode === 'EMPTY_SEQUENCE' || glossesList.length === 0) {
+          showErrorPopup(
+            'Palavras fora do vocabulário',
+            'Nenhuma palavra digitada possui sinal correspondente no vocabulário atual. Consulte a lista de Vocabulário Disponível.',
+            'warn'
+          );
+        } else {
+          showErrorPopup(
+            'Não foi possível gerar a animação',
+            (rpl.error && rpl.error.message) || 'Ocorreu um erro ao montar a sequência de sinais em LIBRAS.',
+            'error'
+          );
+        }
+      } else if (glossesList.length === 0) {
+        showErrorPopup(
+          'Nenhum sinal identificado',
+          'A frase informada não contém termos presentes no vocabulário disponível.',
+          'warn'
+        );
+      } else if ((preVal.unresolved_words && preVal.unresolved_words.length > 0) || ev.has_unknown_signs) {
+        const missing = []
+          .concat(preVal.unresolved_words || [])
+          .concat(ev.unknown_signs || []);
+        const uniqueMissing = Array.from(new Set(missing.map(formatGlossDisplay)));
+        showErrorPopup(
+          'Alguns termos não estão no vocabulário',
+          `Os seguintes termos não possuem sinal cadastrado e foram omitidos: ${uniqueMissing.join(', ')}.`,
+          'warn'
+        );
+      }
+
+      let corrHtml = '<span style="color:var(--ok); font-weight:600;">✅ Todos os sinais foram encontrados no vocabulário.</span>';
+      if (preVal.word_corrections && preVal.word_corrections.length > 0) {
+        corrHtml = preVal.word_corrections.map(w => {
+          if (w.applied_gloss) {
+            return `<div style="margin-bottom:4px;">💡 <b>Adaptação automática:</b> <code>"${w.original_word}"</code> ➔ <span class="pill gloss">${formatGlossDisplay(w.applied_gloss)}</span></div>`;
+          }
+          return `<div style="margin-bottom:4px; color:var(--warn);">⚠️ Termo sem sinal correspondente: <code>"${w.original_word}"</code></div>`;
         }).join('');
       }
 
       let unkHtml = '';
-      if (ev.has_unknown_signs) {
-        const items = Object.entries(ev.suggestions_for_unknown_signs).map(([u, sugs]) =>
-          `<div>⚠️ <b>Fallback <code>unknown_signs</code> na Reply de S6:</b> <code>"${u}"</code> ➔ Sugestões: ${sugs.map(s => `<span class="pill sug" onclick="document.getElementById('ptInput').value='${s.gloss}';translatePtToLibras();">${s.gloss}</span>`).join(' ')}</div>`
-        ).join('');
-        unkHtml = `<div style="margin-top:8px;">${items}</div>`;
+      if (ev.has_unknown_signs && ev.suggestions_for_unknown_signs) {
+        const items = Object.entries(ev.suggestions_for_unknown_signs).map(([u, sugs]) => {
+          if (!sugs || sugs.length === 0) return '';
+          return `<div>💡 Sugestões para <b>"${formatGlossDisplay(u)}"</b>: ${sugs.map(s => `<span class="pill sug" onclick="useQuickPhrase('${formatGlossDisplay(s.gloss)}');translatePtToLibras();">${formatGlossDisplay(s.gloss)}</span>`).join(' ')}</div>`;
+        }).filter(Boolean).join('');
+        if (items) unkHtml = `<div style="margin-top:8px;">${items}</div>`;
+      }
+
+      const sequenceDisplay = glossesList.length > 0
+        ? glossesList.map(formatGlossDisplay).join(' ➔ ')
+        : 'Nenhum sinal válido';
+      const markerText = formatMarkerLabel(prep.grammar && prep.grammar.facial_marker_applied);
+      const durationSec = rpl.duration_ms ? `${(rpl.duration_ms / 1000).toFixed(1)}s` : null;
+
+      let statusBadgeHtml = '<span class="badge ok">Animação Pronta</span>';
+      if (rpl.status === 'ENVIADO_AO_BARRAMENTO') {
+        statusBadgeHtml = '<span class="badge warn">Processando movimento...</span>';
+      } else if (rpl.status && rpl.status !== 'OK') {
+        statusBadgeHtml = '<span class="badge danger">Não concluído</span>';
       }
 
       document.getElementById('s6ResultBox').innerHTML = `
         ${corrHtml}
-        <div style="margin-top:8px;"><b>Ordem Gramatical (S6):</b> <span class="pill gloss">${prep.s6_command_payload.glosses.join(' ➔ ')}</span></div>
-        <div style="margin-top:6px; display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-          <span><b>Marcador:</b> <span class="pill marker">${prep.grammar.facial_marker_applied}</span></span>
-          <span><b>Velocidade:</b> <code>${prep.s6_command_payload.speed_factor}x</code></span>
+        <div style="margin-top:8px;"><b>Sequência em LIBRAS:</b> <span class="pill gloss">${sequenceDisplay}</span></div>
+        <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <span><b>Expressão:</b> <span class="pill marker">${markerText}</span></span>
+            <span><b>Velocidade:</b> <code>${cmdPayload.speed_factor || 1.0}x</code></span>
+            ${durationSec ? `<span style="color:var(--muted); font-size:0.8rem;">Duração: <b>${durationSec}</b></span>` : ''}
+          </div>
+          ${statusBadgeHtml}
         </div>
-        <hr class="divider" style="margin:10px 0;" />
-        <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; align-items:center;">
-          <span><b>Reply S6:</b> <span class="badge ok">${rpl.status}</span></span>
-          <span style="color:var(--muted); font-size:0.8rem;">Duração: <b>${rpl.duration_ms} ms</b> (${rpl.fps} FPS)</span>
-        </div>
-        <div style="margin-top:4px; font-size:0.8rem; color:var(--muted);"><b>Trajetória:</b> <code>${rpl.trajectory_ref}</code></div>
         ${unkHtml}
       `;
 
       if (data.trajectory_preview_frames && data.trajectory_preview_frames.length > 0) {
         currentTrajFrames = data.trajectory_preview_frames;
         currentTrajIndex = 0;
-        document.getElementById('trajStatus').innerText = `Reproduzindo ${currentTrajFrames.length} frames (${rpl.fps} FPS)`;
+        trajPaused = false;
+        const ts = document.getElementById('trajStatus');
+        if (ts) ts.innerText = `Em reprodução (${currentTrajFrames.length} quadros)`;
       }
 
-      // Atualiza o model-viewer com o novo .glb retornado pelo servidor
+      // Atualiza o Intérprete 3D com a nova animação gerada
       if (data.glb_url) {
         const viewer = document.getElementById('avatarViewer');
         const glbSelect = document.getElementById('glbSelect');
-        const glosses = (prep.s6_command_payload && prep.s6_command_payload.glosses) ? prep.s6_command_payload.glosses.join(' ') : 'Frase';
+        const glossesLabel = glossesList.length > 0 ? glossesList.map(formatGlossDisplay).join(' ') : 'Frase';
 
         if (glbSelect) {
-          const itemText = `Trajetória: ${glosses} (${data.trajectory_filename || 'recente'})`;
+          const itemText = `Tradução: ${glossesLabel}`;
           let opt = Array.from(glbSelect.options).find(o => o.value === data.glb_url);
           if (!opt) {
             opt = document.createElement('option');
@@ -1895,6 +2560,9 @@ INDEX_HTML = """<!DOCTYPE html>
         }
 
         if (viewer) {
+          avatarPaused = false;
+          const btn = document.getElementById('avatarPauseBtn');
+          if (btn) btn.innerText = '⏸️ Pausar Animação';
           viewer.src = data.glb_url;
           viewer.currentTime = 0;
           try {
@@ -1907,118 +2575,186 @@ INDEX_HTML = """<!DOCTYPE html>
     }
 
     async function sendI4Sign(sign, confidence, alternatives, facial_marker, gap_seconds) {
-      await fetch('/api/i4_sign', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({sign, confidence, alternatives, facial_marker, gap_seconds})
-      });
-      fetchState();
+      try {
+        const res = await fetch('/api/i4_sign', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({sign, confidence, alternatives, facial_marker, gap_seconds})
+        });
+        if (!res.ok) throw new Error('Falha HTTP');
+        fetchState();
+      } catch (e) {
+        showErrorPopup('Erro ao enviar sinal', 'Não foi possível registrar o sinal selecionado.', 'error');
+      }
     }
 
     async function acceptSuggestion(original_gloss, chosen_gloss) {
-      await fetch('/api/accept_suggestion', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({original_gloss, chosen_gloss})
-      });
-      fetchState();
+      try {
+        const res = await fetch('/api/accept_suggestion', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({original_gloss, chosen_gloss})
+        });
+        if (!res.ok) throw new Error('Falha HTTP');
+        fetchState();
+      } catch (e) {
+        showErrorPopup('Erro ao aplicar sugestão', 'Não foi possível substituir o sinal no momento.', 'error');
+      }
     }
 
     async function closeSentenceNow() {
-      await fetch('/api/close_sentence', {method: 'POST'});
-      fetchState();
+      try {
+        const res = await fetch('/api/close_sentence', {method: 'POST'});
+        const data = await res.json();
+        if (data && data.status === 'EMPTY') {
+          showErrorPopup('Nenhum sinal em aberto', 'Realize ou selecione ao menos um sinal antes de concluir a frase.', 'info', 4500);
+          return;
+        }
+        fetchState();
+      } catch (e) {
+        showErrorPopup('Erro ao concluir frase', 'Não foi possível finalizar a frase atual.', 'error');
+      }
     }
 
     async function captureSignI4() {
-      const sign_label = document.getElementById('captureInput').value || 'PROFESSOR';
-      const res = await fetch('/api/capture_sign', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({sign_label})
-      });
-      const data = await res.json();
-      const box = document.getElementById('captureBox');
-      box.style.display = 'block';
-      box.innerHTML = `✅ <b>Reply de I4 (<code>ods.i4.lexicon_capture.reply</code>):</b> Sinal <b>${data.reply.sign_label}</b> gravado em <code>${data.reply.sequence_ref}</code> (${data.reply.frame_count} frames).`;
+      const inp = document.getElementById('captureInput');
+      const sign_label = (inp ? inp.value : '').trim();
+      if (!sign_label) {
+        showErrorPopup(
+          'Informe o nome do sinal',
+          'Digite o nome do novo sinal que deseja cadastrar antes de iniciar a gravação.',
+          'warn'
+        );
+        if (inp) inp.focus();
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/capture_sign', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({sign_label})
+        });
+        if (!res.ok) throw new Error('Falha HTTP');
+        const data = await res.json();
+        const box = document.getElementById('captureBox');
+        box.style.display = 'block';
+        box.innerHTML = `✅ Sinal <b>${formatGlossDisplay(data.reply.sign_label)}</b> gravado com sucesso (${data.reply.frame_count} quadros capturados).`;
+        if (inp) inp.value = '';
+      } catch (e) {
+        showErrorPopup(
+          'Falha na gravação do sinal',
+          'Não foi possível concluir a captura do novo sinal pela câmera. Tente novamente.',
+          'error'
+        );
+      }
     }
 
-    // Desenha os keypoints da trajetória recebida de S6 no Canvas 2D
+    // Conexões anatômicas para desenhar esqueleto 2D espelhado (mesma orientação do Intérprete 3D)
+    const BODY_EDGES = [
+      [11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24]
+    ];
+    const HAND_EDGES = [
+      [0,1],[1,2],[2,3],[3,4],
+      [0,5],[5,6],[6,7],[7,8],
+      [0,9],[9,10],[10,11],[11,12],
+      [0,13],[13,14],[14,15],[15,16],
+      [0,17],[17,18],[18,19],[19,20]
+    ];
+
+    function drawConnectedPoints(ctx, pts2d, edges, color, radius) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.6;
+      edges.forEach(([a, b]) => {
+        const pa = pts2d[a];
+        const pb = pts2d[b];
+        if (pa && pb) {
+          ctx.beginPath();
+          ctx.moveTo(pa[0], pa[1]);
+          ctx.lineTo(pb[0], pb[1]);
+          ctx.stroke();
+        }
+      });
+      ctx.fillStyle = color;
+      pts2d.forEach(p => {
+        if (p) {
+          ctx.beginPath();
+          ctx.arc(p[0], p[1], radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+    }
+
+    // Desenha os keypoints da trajetória ESPELHADOS horizontalmente (idêntico ao Avatar 3D: X -> -X e troca L/R)
     function drawTrajectoryLoop() {
       const canvas = document.getElementById('trajCanvas');
       if (canvas && currentTrajFrames.length > 0) {
         const ctx = canvas.getContext('2d');
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-        const frame = currentTrajFrames[Math.floor(currentTrajIndex) % currentTrajFrames.length];
+        const clampedIdx = Math.min(Math.floor(currentTrajIndex), currentTrajFrames.length - 1);
+        const frame = currentTrajFrames[Math.max(0, clampedIdx)];
 
-        // Centralização e escala de coordenadas:
-        // Formato S6 canônico: origem no centro dos ombros, unidade ~ largura dos ombros
-        // Formato legado de imagem: 0.0 a 1.0
-        const isS6Format = Array.isArray(frame.body) && (frame.left_hand !== undefined || frame.right_hand !== undefined);
+        const bodyArr = Array.isArray(frame.body) ? frame.body : (Array.isArray(frame.pose) ? frame.pose : null);
+        const isS6Format = bodyArr !== null && (frame.left_hand !== undefined || frame.right_hand !== undefined);
 
         if (isS6Format) {
           const cx = canvas.width / 2;
           const cy = canvas.height * 0.45;
           const scale = canvas.height * 0.35;
 
-          // 1. Corpo / Pose (33 MediaPipe landmarks [x, y, z, vis])
-          ctx.fillStyle = '#38bdf8';
-          (frame.body || []).forEach(pt => {
-            if (Array.isArray(pt) && pt.length >= 2) {
-              const px = cx + pt[0] * scale;
-              const py = cy + pt[1] * scale;
-              ctx.beginPath();
-              ctx.arc(px, py, 2.5, 0, Math.PI * 2);
-              ctx.fill();
-            }
-          });
+          // Espelhamento igual ao avatar (sx = -1.0 -> px = cx - pt[0] * scale)
+          const mapPt = pt => (Array.isArray(pt) && pt.length >= 2)
+            ? [cx - pt[0] * scale, cy + pt[1] * scale]
+            : null;
 
-          // 2. Mão Direita (21 pontos [x, y, z])
-          if (Array.isArray(frame.right_hand)) {
-            ctx.fillStyle = '#34d399';
-            frame.right_hand.forEach(pt => {
-              if (Array.isArray(pt) && pt.length >= 2) {
-                const px = cx + pt[0] * scale;
-                const py = cy + pt[1] * scale;
-                ctx.beginPath();
-                ctx.arc(px, py, 3.2, 0, Math.PI * 2);
-                ctx.fill();
-              }
-            });
+          // 1. Corpo / Pose espelhado
+          const body2d = bodyArr.map(mapPt);
+          drawConnectedPoints(ctx, body2d, BODY_EDGES, '#38bdf8', 2.4);
+
+          // 2. Com espelhamento do avatar (`_swap(side)`):
+          // `left_hand` original passa a ser a Mão Direita do avatar (#34d399)
+          // `right_hand` original passa a ser a Mão Esquerda do avatar (#fbbf24)
+          if (Array.isArray(frame.left_hand) && frame.left_hand.length > 0) {
+            const rhAvatar = frame.left_hand.map(mapPt);
+            drawConnectedPoints(ctx, rhAvatar, HAND_EDGES, '#34d399', 2.9);
           }
 
-          // 3. Mão Esquerda (21 pontos [x, y, z])
-          if (Array.isArray(frame.left_hand)) {
-            ctx.fillStyle = '#fbbf24';
-            frame.left_hand.forEach(pt => {
-              if (Array.isArray(pt) && pt.length >= 2) {
-                const px = cx + pt[0] * scale;
-                const py = cy + pt[1] * scale;
-                ctx.beginPath();
-                ctx.arc(px, py, 3.2, 0, Math.PI * 2);
-                ctx.fill();
-              }
-            });
+          if (Array.isArray(frame.right_hand) && frame.right_hand.length > 0) {
+            const lhAvatar = frame.right_hand.map(mapPt);
+            drawConnectedPoints(ctx, lhAvatar, HAND_EDGES, '#fbbf24', 2.9);
           }
         } else {
-          // Fallback para formato legado de imagem com frame.corpo e frame.maos
+          // Formato legado de imagem [0..1] espelhado horizontalmente: x -> (1 - x)
           ctx.fillStyle = '#38bdf8';
           (frame.corpo || []).forEach(pt => {
             ctx.beginPath();
-            ctx.arc(pt.x * canvas.width, pt.y * canvas.height, 3, 0, Math.PI * 2);
+            ctx.arc((1.0 - pt.x) * canvas.width, pt.y * canvas.height, 3, 0, Math.PI * 2);
             ctx.fill();
           });
 
           (frame.maos || []).forEach(mao => {
-            ctx.fillStyle = mao.lado === 'Right' ? '#34d399' : '#fbbf24';
+            ctx.fillStyle = mao.lado === 'Left' ? '#34d399' : '#fbbf24';
             (mao.keypoints || []).forEach(kp => {
               ctx.beginPath();
-              ctx.arc(kp.x * canvas.width, kp.y * canvas.height, 3.5, 0, Math.PI * 2);
+              ctx.arc((1.0 - kp.x) * canvas.width, kp.y * canvas.height, 3.5, 0, Math.PI * 2);
               ctx.fill();
             });
           });
         }
 
-        currentTrajIndex = (currentTrajIndex + 0.5 * currentSpeedFactor) % currentTrajFrames.length;
+        // Avança até o último quadro e para (sem loop infinito; reinicia ao clicar em Replay ou nova tradução)
+        if (!trajPaused) {
+          if (currentTrajIndex < currentTrajFrames.length - 1) {
+            currentTrajIndex = Math.min(
+              currentTrajFrames.length - 1,
+              currentTrajIndex + 0.5 * currentSpeedFactor
+            );
+            if (currentTrajIndex >= currentTrajFrames.length - 1) {
+              const ts = document.getElementById('trajStatus');
+              if (ts) ts.innerText = 'Concluído';
+            }
+          }
+        }
       }
       requestAnimationFrame(drawTrajectoryLoop);
     }
@@ -2220,11 +2956,12 @@ def main():
     log.info(" -> Broker Kafka configurado: %s", get_bootstrap_servers())
     log.info("=" * 72)
 
-    # Popula exemplo inicial em background sem travar a abertura imediata da porta HTTP
-    threading.Thread(
-        target=lambda: backend.translate_pt_to_libras("Amanhã o estudante desejar estudar no colégio?", speed_factor=1.0),
-        daemon=True,
-    ).start()
+    # Popula exemplo inicial apenas quando o mock estiver habilitado
+    if not args.no_mock:
+        threading.Thread(
+            target=lambda: backend.translate_pt_to_libras("Bom dia, quero solicitar religar luz na rua", speed_factor=1.0),
+            daemon=True,
+        ).start()
 
     try:
         server.serve_forever()

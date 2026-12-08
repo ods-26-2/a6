@@ -13,15 +13,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
+import urllib.request
 import uuid
+from pathlib import Path
 
 from confluent_kafka import Consumer, KafkaError, Producer
 from kafka_integration import (
     TOPIC_S6_SYNTHESIS_CMD,
     TOPIC_S6_SYNTHESIS_RPL,
+    TOPIC_S6_SYNTHESIS_TRAJ,
     build_ods_envelope,
     get_bootstrap_servers,
+    utc_iso,
     validate_ods_envelope,
 )
 from sugestao_correcao_pipeline import LibrasCorrectionPipeline
@@ -35,10 +40,85 @@ def main():
         help="Frase ou glosas a enviar para o S6 (passa pela pré-validação e sugestão de A6 antes)",
     )
     ap.add_argument("--speed", type=float, default=1.0, help="speed_factor (ex: 0.8, 1.0, 1.5)")
-    ap.add_argument("--timeout", type=int, default=20, help="Segundos aguardando a reply do S6")
+    ap.add_argument("--timeout", type=int, default=20, help="Segundos aguardando a reply/trajetória do S6")
+    ap.add_argument(
+        "--simular-trajetoria",
+        action="store_true",
+        help="Publica um evento ods.s6.synthesis.trajectory de teste (via Kafka ou fallback HTTP) para animar o avatar",
+    )
     args = ap.parse_args()
 
     bootstrap = get_bootstrap_servers()
+    if args.simular_trajetoria:
+        base_dir = Path(__file__).parent
+        template = base_dir / "avatar" / "entry" / "6d9c234fcd35.json"
+        if not template.is_file():
+            template = base_dir / "avatar" / "entry" / "_processados" / "6d9c234fcd35.json"
+        raw_frames = []
+        fps = 25.0
+        if template.is_file():
+            doc = json.loads(template.read_text(encoding="utf-8-sig"))
+            fps = float(doc.get("fps") or 25.0)
+            for idx, f in enumerate(doc.get("frames", [])):
+                raw_frames.append({
+                    "frame_index": idx,
+                    "pose": f.get("pose") or f.get("body") or [],
+                    "left_hand": f.get("left_hand"),
+                    "right_hand": f.get("right_hand"),
+                    "face": f.get("face") or [],
+                })
+        else:
+            sample_hand = [[0.8 + i * 0.004, 0.5 - i * 0.008, 0.0] for i in range(21)]
+            raw_frames = [
+                {"frame_index": i, "pose": [], "left_hand": sample_hand, "right_hand": None, "face": []}
+                for i in range(30)
+            ]
+
+        traj_id = f"sim-{uuid.uuid4().hex[:8]}"
+        now_iso = utc_iso()
+        traj_env = {
+            "message_type": "event",
+            "message_id": str(uuid.uuid4()),
+            "schema": TOPIC_S6_SYNTHESIS_TRAJ,
+            "schema_version": "1.0",
+            "producer": "S6",
+            "published_at": now_iso,
+            "captured_at": now_iso,
+            "session_id": f"sessao-s6-{uuid.uuid4().hex[:6]}",
+            "sequence": 0,
+            "payload": {
+                "trajectory_id": traj_id,
+                "fps": fps,
+                "frame_count": len(raw_frames),
+                "duration_ms": int(round((len(raw_frames) / fps) * 1000)),
+                "coordinates": "NORMALIZED",
+                "frames": raw_frames,
+            },
+        }
+        server_url = os.environ.get("A6_SERVER_URL", "http://127.0.0.1:8080")
+        prod = Producer({"bootstrap.servers": bootstrap, "linger.ms": 10, "message.max.bytes": 10_485_760})
+        try:
+            prod.list_topics(timeout=2.5)
+            prod.produce(
+                TOPIC_S6_SYNTHESIS_TRAJ,
+                key=traj_id.encode("utf-8"),
+                value=json.dumps(traj_env, ensure_ascii=False).encode("utf-8"),
+            )
+            prod.flush(5.0)
+            print(f"[OK] Evento `ods.s6.synthesis.trajectory` ({traj_id}, {len(raw_frames)} frames) publicado no Kafka!")
+        except Exception:
+            req = urllib.request.Request(
+                f"{server_url.rstrip('/')}/api/kafka_ingest",
+                data=json.dumps(traj_env, ensure_ascii=False).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                print(
+                    f"[OK] Kafka offline -> `ods.s6.synthesis.trajectory` ({traj_id}, {len(raw_frames)} frames) "
+                    f"enviado para {server_url} (HTTP {resp.status})! Veja o avatar animar no navegador."
+                )
+        return
     pipeline = LibrasCorrectionPipeline()
 
     # 1. Pré-validação local em A6 ANTES de enviar ao S6
@@ -67,10 +147,14 @@ def main():
         "bootstrap.servers": bootstrap,
         "group.id": f"A6-s6-tester-{uuid.uuid4().hex[:6]}",
         "auto.offset.reset": "latest",
+        "fetch.message.max.bytes": 10_485_760,
+        "max.partition.fetch.bytes": 10_485_760,
     })
-    consumer.subscribe([TOPIC_S6_SYNTHESIS_RPL])
-    # Faz um poll curto para garantir que a partição foi atribuída
-    consumer.poll(1.0)
+    consumer.subscribe([TOPIC_S6_SYNTHESIS_RPL, TOPIC_S6_SYNTHESIS_TRAJ])
+    # Aguarda atribuição real de partições para não perder resposta rápida (<200ms) do S6
+    t_assign = time.time() + 4.0
+    while not consumer.assignment() and time.time() < t_assign:
+        consumer.poll(0.25)
 
     # 3. Monta e publica `ods.s6.synthesis.command`
     producer = Producer({"bootstrap.servers": bootstrap, "linger.ms": 10})
@@ -108,6 +192,14 @@ def main():
                 continue
 
             reply_env = json.loads(msg.value().decode("utf-8"))
+            if reply_env.get("schema") == TOPIC_S6_SYNTHESIS_TRAJ:
+                pl = reply_env.get("payload", {})
+                print("\n" + "=" * 75)
+                print(" [PASSO 3 - S6 -> A6] TRAJETÓRIA RECEBIDA NO BARRAMENTO (`ods.s6.synthesis.trajectory`)!")
+                print("=" * 75)
+                print(f" trajectory_id : {pl.get('trajectory_id')}")
+                print(f" frames        : {len(pl.get('frames', []))} ({pl.get('fps')} FPS | {pl.get('duration_ms')} ms)")
+                return
             if reply_env.get("correlation_id") == cmd_id:
                 print("\n" + "=" * 75)
                 print(" [PASSO 3 - S6 -> A6] REPLY RECEBIDA DO S6 (`ods.s6.synthesis.reply`)!")

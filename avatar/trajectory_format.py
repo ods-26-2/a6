@@ -47,10 +47,27 @@ def _swap(side: str) -> str:
     return "Right" if side == "Left" else "Left"
 
 
+def _norm_pt(pt: Any) -> Optional[List[float]]:
+    """Normaliza ponto [x,y,z(,vis)] ou {'x':..,'y':..,'z':..} para lista [x, y, z, vis]."""
+    if isinstance(pt, (list, tuple)) and len(pt) >= 3:
+        vis = float(pt[3]) if len(pt) >= 4 and pt[3] is not None else 1.0
+        return [float(pt[0]), float(pt[1]), float(pt[2]), vis]
+    if isinstance(pt, dict) and "x" in pt and "y" in pt:
+        vis = float(pt.get("visibility", pt.get("vis", 1.0)))
+        return [float(pt["x"]), float(pt["y"]), float(pt.get("z", 0.0)), vis]
+    return None
+
+
 def _valid_hand(raw) -> Optional[list]:
     if not raw or len(raw) < 21:
         return None
-    return raw
+    pts = []
+    for p in raw[:21]:
+        np = _norm_pt(p)
+        if np is None:
+            return None
+        pts.append(np[:3])
+    return pts
 
 
 def limpar_maos(seq: List[Optional[list]], max_gap: int, min_run: int) -> List[Optional[list]]:
@@ -115,9 +132,9 @@ def build_frames(
     if not isinstance(raw_frames, list) or not raw_frames:
         raise ValueError("JSON sem a lista 'frames' (ou lista vazia).")
 
-    if not any(k in raw_frames[0] for k in ("body", "left_hand", "right_hand")):
+    if not any(k in raw_frames[0] for k in ("body", "pose", "left_hand", "right_hand")):
         raise ValueError(
-            "frames sem 'body'/'left_hand'/'right_hand' - formato nao reconhecido "
+            "frames sem 'body'/'pose'/'left_hand'/'right_hand' - formato nao reconhecido "
             "(o formato antigo 'maos'/'corpo' nao e suportado por este conversor)."
         )
 
@@ -132,8 +149,20 @@ def build_frames(
         for side, key in HAND_KEYS.items()
     }
 
+    def _get_body(frame_dict: Dict[str, Any]) -> list:
+        b = frame_dict.get("body")
+        if not b:
+            b = frame_dict.get("pose")
+        if not b:
+            return []
+        out = []
+        for p in b:
+            np = _norm_pt(p)
+            out.append(np if np is not None else [0.0, 0.0, 0.0, 0.0])
+        return out
+
     def braco_confiavel(side: str, idx: int) -> bool:
-        body = raw_frames[idx].get("body") or []
+        body = _get_body(raw_frames[idx])
         if len(body) < 17:
             return False
         s_id, e_id, w_id = POSE_ARM[side]
@@ -148,7 +177,7 @@ def build_frames(
 
     frames: List[Dict[str, Any]] = []
     for idx, f in enumerate(raw_frames):
-        body = f.get("body") or []
+        body = _get_body(f)
         hands: Dict[str, Dict[int, Vector]] = {}
         pose: Dict[int, Vector] = {}
 
@@ -180,7 +209,8 @@ def verificar_escala(doc: Dict[str, Any]) -> Optional[str]:
     ods.i4.keypoints, e nao centrado nos ombros com largura de ombros ~1.0 (formato da trajetoria do S6).
     ("NORMALIZED" significa coisas diferentes nos dois casos.)"""
     for f in doc.get("frames", []):
-        body = f.get("body") or []
+        raw_b = f.get("body") or f.get("pose") or []
+        body = [_norm_pt(p) or [0.0, 0.0, 0.0, 0.0] for p in raw_b]
         if len(body) >= 13:
             d = math.dist(body[11][:2], body[12][:2])
             if not 0.7 <= d <= 1.3:

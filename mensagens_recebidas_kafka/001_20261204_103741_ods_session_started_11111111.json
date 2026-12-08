@@ -1,0 +1,24 @@
+{
+  "received_at_local": "2026-12-04T10:37:41.814919",
+  "raw_kafka_envelope": {
+    "message_id": "11111111-1111-1111-1111-111111111111",
+    "message_type": "event",
+    "schema": "ods.session.started",
+    "schema_version": "1.0",
+    "producer": "P4",
+    "occurred_at": "2026-12-04T13:00:00.000Z",
+    "source_id": "imx519",
+    "session_id": "sess-p4-01",
+    "payload": {
+      "source_id": "imx519",
+      "session_id": "sess-p4-01"
+    }
+  },
+  "a6_processed_result": {
+    "session_id": "sess-p4-01",
+    "source_id": "imx519",
+    "producer": "P4",
+    "started_at": "2026-12-04T13:00:00.000Z",
+    "published_at": "2026-12-04T13:00:00.000Z"
+  }
+}

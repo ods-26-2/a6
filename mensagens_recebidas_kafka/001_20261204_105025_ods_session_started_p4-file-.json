@@ -1,0 +1,24 @@
+{
+  "received_at_local": "2026-12-04T10:50:25.352148",
+  "raw_kafka_envelope": {
+    "message_id": "p4-file-sess-01",
+    "message_type": "event",
+    "schema": "ods.session.started",
+    "schema_version": "1.0",
+    "producer": "P4",
+    "occurred_at": "2026-12-04T13:00:00.000Z",
+    "source_id": "file_frase",
+    "session_id": "sess-file-01",
+    "payload": {
+      "source_id": "file_frase",
+      "session_id": "sess-file-01"
+    }
+  },
+  "a6_processed_result": {
+    "session_id": "sess-file-01",
+    "source_id": "file_frase",
+    "producer": "P4",
+    "started_at": "2026-12-04T13:00:00.000Z",
+    "published_at": "2026-12-04T13:00:00.000Z"
+  }
+}

@@ -1,63 +1,76 @@
 {
   "context_id": "frase-004",
-  "session_id": "sessao-realtime-6ea851",
+  "session_id": "sessao-realtime-633e2d",
   "signer_id": "signer-01",
-  "close_reason": "Silêncio/inatividade de 3.5s (fim da frase detectado)",
-  "started_at": "2026-12-03T16:33:49.544Z",
-  "ended_at": "2026-12-03T16:33:53.644Z",
+  "close_reason": "Pausa longa entre sinais (5.50s >= 3.0s)",
+  "started_at": "2026-12-04T12:39:57.162Z",
+  "ended_at": "2026-12-04T12:40:01.362Z",
   "raw_gloss_sequence": [
-    "VOCE",
-    "SUCO",
-    "QUERER"
+    "ALUNO",
+    "ESTUDAR",
+    "HOJE"
   ],
   "grammatical_gloss_sequence": [
-    "VOCE",
-    "SUCO",
-    "QUERER"
+    "HOJE",
+    "ALUNO",
+    "ESTUDAR"
   ],
   "suggested_corrected_sentence": [
-    "VOCE",
-    "SUCO",
-    "QUERER"
+    "HOJE",
+    "ALUNO",
+    "ESTUDAR"
   ],
-  "was_syntactically_reordered": false,
+  "was_syntactically_reordered": true,
   "had_low_confidence_replacements": false,
-  "portuguese_sentence": "Você quer suco?",
+  "portuguese_sentence": "Hoje, o aluno estuda.",
   "qwen_status": "OK",
   "qwen_error": null,
   "facial_markers": [
-    "INTERROGATIVA_SN"
+    "NEUTRO"
   ],
   "signs_detail": [
     {
-      "gloss": "VOCE",
+      "gloss": "ALUNO",
       "category": "SUJEITO",
-      "confidence": 0.94,
+      "confidence": 0.92,
       "needs_suggestion": false,
       "top_suggestion": null,
       "alternatives": [],
-      "start_at": "2026-12-03T16:33:49.544Z",
-      "end_at": "2026-12-03T16:33:50.644Z"
+      "start_at": "2026-12-04T12:39:57.162Z",
+      "end_at": "2026-12-04T12:39:58.362Z"
     },
     {
-      "gloss": "SUCO",
-      "category": "OBJETO",
-      "confidence": 0.88,
-      "needs_suggestion": false,
-      "top_suggestion": null,
-      "alternatives": [],
-      "start_at": "2026-12-03T16:33:51.044Z",
-      "end_at": "2026-12-03T16:33:52.144Z"
-    },
-    {
-      "gloss": "QUERER",
+      "gloss": "ESTUDAR",
       "category": "VERBO",
-      "confidence": 0.9,
+      "confidence": 0.89,
       "needs_suggestion": false,
       "top_suggestion": null,
       "alternatives": [],
-      "start_at": "2026-12-03T16:33:52.444Z",
-      "end_at": "2026-12-03T16:33:53.644Z"
+      "start_at": "2026-12-04T12:39:58.762Z",
+      "end_at": "2026-12-04T12:39:59.962Z"
+    },
+    {
+      "gloss": "HOJE",
+      "category": "TEMPO",
+      "confidence": 0.52,
+      "needs_suggestion": false,
+      "top_suggestion": "HOJE",
+      "alternatives": [
+        {
+          "gloss": "HOJE",
+          "confidence": 0.38,
+          "in_lexicon": true,
+          "source": "i4_alternatives"
+        },
+        {
+          "gloss": "AMANHA",
+          "confidence": 0.1,
+          "in_lexicon": true,
+          "source": "i4_alternatives"
+        }
+      ],
+      "start_at": "2026-12-04T12:40:00.262Z",
+      "end_at": "2026-12-04T12:40:01.362Z"
     }
   ]
 }

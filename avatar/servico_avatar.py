@@ -52,6 +52,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from kafka_integration import (
     TOPIC_S6_SYNTHESIS_RPL,
+    TOPIC_S6_SYNTHESIS_TRAJ,
     build_ods_envelope,
     get_bootstrap_servers,
     validate_ods_envelope,
@@ -80,7 +81,7 @@ def nome_do_arquivo(ref: str) -> str:
     return nome
 
 
-def buscar_trajetoria(ref: str, entry_dir: Path) -> Path:
+def buscar_trajetoria(ref: str, entry_dir: Path, allow_mock: bool = True) -> Path:
     """Copia/baixa a trajetoria para `entry_dir` e retorna o caminho do arquivo."""
     nome = nome_do_arquivo(ref)
     entry_dir.mkdir(parents=True, exist_ok=True)
@@ -143,22 +144,23 @@ def buscar_trajetoria(ref: str, entry_dir: Path) -> Path:
                 except Exception:
                     pass
 
-    # 3) Fallback Mock local: gera o JSON de trajetoria em `entry_dir` caso venha de reply sem servidor S6 local
-    try:
-        from mock_s6_e_i4 import MockS6AndI4Service
-        mock_srv = MockS6AndI4Service(trajectory_dir=entry_dir)
-        frames_out = [mock_srv._sample_frames[i % len(mock_srv._sample_frames)] for i in range(30)]
-        doc = {
-            "fps": 25.0,
-            "frame_count": len(frames_out),
-            "coordinates": "NORMALIZED",
-            "frames": frames_out,
-        }
-        alvo.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
-        log.info("Trajetoria mock gerada localmente em %s", alvo)
-        return alvo
-    except Exception as exc:
-        log.warning("Fallback mock falhou: %s", exc)
+    # 4) Fallback Mock local: somente quando permitido (desativado com --no-mock)
+    if allow_mock:
+        try:
+            from mock_s6_e_i4 import MockS6AndI4Service
+            mock_srv = MockS6AndI4Service(trajectory_dir=entry_dir)
+            frames_out = [mock_srv._sample_frames[i % len(mock_srv._sample_frames)] for i in range(30)]
+            doc = {
+                "fps": 25.0,
+                "frame_count": len(frames_out),
+                "coordinates": "NORMALIZED",
+                "frames": frames_out,
+            }
+            alvo.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+            log.info("Trajetoria mock gerada localmente em %s", alvo)
+            return alvo
+        except Exception as exc:
+            log.warning("Fallback mock falhou: %s", exc)
 
     raise FileNotFoundError(
         f"Nao consegui obter '{ref}'. Defina S6_TRAJECTORY_DIR (pasta local) ou "
@@ -215,10 +217,26 @@ def renderizar(arquivo: Optional[str], cfg: argparse.Namespace) -> Dict[str, Any
 def processar_comando(payload: Dict[str, Any], cfg: argparse.Namespace) -> Dict[str, Any]:
     """Executa um pedido de render e devolve o payload da reply."""
     ref = payload.get("trajectory_ref")
+    traj_id = payload.get("trajectory_id")
     t0 = time.time()
     arquivo = None
     try:
-        if ref:
+        if payload.get("frames"):
+            cfg.entry.mkdir(parents=True, exist_ok=True)
+            safe_id = "".join(c for c in str(traj_id or int(time.time())) if c.isalnum() or c in ("-", "_"))
+            alvo = cfg.entry / f"traj_{safe_id}.json"
+            doc = {
+                "trajectory_id": traj_id,
+                "fps": float(payload.get("fps") or 25.0),
+                "frame_count": int(payload.get("frame_count") or len(payload.get("frames", []))),
+                "duration_ms": payload.get("duration_ms"),
+                "coordinates": payload.get("coordinates", "NORMALIZED"),
+                "frames": payload["frames"],
+            }
+            alvo.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+            arquivo = alvo.name
+            ref = ref or f"kafka://ods.s6.synthesis.trajectory/{safe_id}"
+        elif ref:
             arquivo = buscar_trajetoria(ref, cfg.entry).name
     except (ValueError, FileNotFoundError, OSError) as exc:
         log.error("Falha ao obter a trajetoria: %s", exc)
@@ -261,9 +279,11 @@ class ServicoAvatar:
             "enable.auto.commit": True,
             # render pode demorar minutos entre dois polls: evita rebalance por inatividade
             "max.poll.interval.ms": 3_600_000,
+            "fetch.message.max.bytes": 10_485_760,
+            "max.partition.fetch.bytes": 10_485_760,
         })
         self.producer = Producer({"bootstrap.servers": bootstrap, "linger.ms": 10})
-        topics = [TOPIC_A6_AVATAR_CMD] + ([TOPIC_S6_SYNTHESIS_RPL] if self.cfg.on_s6_reply else [])
+        topics = [TOPIC_A6_AVATAR_CMD] + ([TOPIC_S6_SYNTHESIS_RPL, TOPIC_S6_SYNTHESIS_TRAJ] if self.cfg.on_s6_reply else [])
         self.consumer.subscribe(topics)
         log.info("Escutando %s em %s (entry=%s)", topics, bootstrap, self.cfg.entry)
 
@@ -298,6 +318,15 @@ class ServicoAvatar:
         schema, payload = msg["schema"], msg["payload"]
         if schema == TOPIC_A6_AVATAR_CMD:
             log.info("Comando de render recebido (message_id=%s): %s", mid, payload)
+        elif schema == TOPIC_S6_SYNTHESIS_TRAJ:
+            traj_id = str(payload.get("trajectory_id") or mid)
+            if not payload.get("frames"):
+                log.warning("Trajetoria %s recebida sem frames, ignorando.", traj_id)
+                return
+            if traj_id in self.rendered:
+                log.info("Trajetoria %s ja renderizada, ignorando.", traj_id)
+                return
+            log.info("Trajetoria recebida pelo barramento (trajectory_id=%s, frames=%d)", traj_id, len(payload["frames"]))
         elif schema == TOPIC_S6_SYNTHESIS_RPL:
             if payload.get("status") != "OK" or not payload.get("trajectory_ref"):
                 return

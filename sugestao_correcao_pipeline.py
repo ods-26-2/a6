@@ -52,6 +52,7 @@ from __future__ import annotations
 import difflib
 import json
 import os
+import re
 import threading
 import time
 import unicodedata
@@ -62,24 +63,22 @@ from typing import Any, Dict, List, Optional, Tuple
 
 
 
-
-
 # Configuração padrão do serviço Qwen3 4B hospedado no Google Cloud Run
 DEFAULT_QWEN3_API_URL = "https://qwen3-frases-460006729047.southamerica-east1.run.app"
 DEFAULT_QWEN3_API_KEY = "W3Vw6CaDIt4_zUUquL1KzKPH3onbvo1oHf2bjnIn2mWwCjO-W3pU8g"
 
 
 def normalize_gloss(text: str) -> str:
-
-    """Remove acentos, pontuação e converte para maiúsculas: 'Amanhã?' -> 'AMANHA'."""
-
+    """Remove acentos e pontuação, converte espaços internos em '_' e padroniza em maiúsculas."""
     decomposed = unicodedata.normalize("NFD", str(text))
-
     stripped = "".join(c for c in decomposed if unicodedata.category(c) != "Mn")
-
-    cleaned = "".join(c for c in stripped if c.isalnum() or c in ("-", "_"))
-
-    return cleaned.upper().strip()
+    cleaned = "".join(
+        "_" if c.isspace() else c
+        for c in stripped
+        if c.isalnum() or c in ("-", "_") or c.isspace()
+    )
+    collapsed = re.sub(r"_+", "_", cleaned)
+    return collapsed.upper().strip("_- ")
 
 
 
@@ -115,322 +114,209 @@ class LibrasCorrectionPipeline:
 
 
 
-# Dicionário de sinônimos / palavras próximas em Português -> Glosa oficial do LEXICON de 100 palavras
+    # Expressões compostas equivalentes em Português -> Glosa composta oficial do LEXICON
+    MULTIWORD_ALIASES: Dict[str, str] = {
+        "QUAL_O_SEU_NOME": "QUAL_SEU_NOME",
+        "QUAL_E_O_SEU_NOME": "QUAL_SEU_NOME",
+        "QUAL_E_SEU_NOME": "QUAL_SEU_NOME",
+        "COMO_VOCE_SE_CHAMA": "QUAL_SEU_NOME",
+        "QUANTO_E": "QUANTO_CUSTA",
+        "QUANTO_VALE": "QUANTO_CUSTA",
+        "QUAL_O_VALOR": "QUANTO_CUSTA",
+        "QUAL_VALOR": "QUANTO_CUSTA",
+        "SO_ALGUNS_COMODOS": "SOMENTE_ALGUNS_COMODOS",
+        "APENAS_ALGUNS_COMODOS": "SOMENTE_ALGUNS_COMODOS",
+        "ME_CHAMO": "MEU_NOME_E",
+        "EU_SOU": "MEU_NOME_E",
+        "TUDO_BOM": "TUDO_BEM",
+        "COMO_VAI": "TUDO_BEM",
+        "CORREIO_ELETRONICO": "E-MAIL",
+    }
 
+    # Glosas do próprio LEXICON que ativam marcador interrogativo QU mantendo o sinal na frase
+    LEXICON_QU_GLOSSES = {"CADE", "QUAL_SEU_NOME", "QUANTO_CUSTA"}
+
+    # Dicionário de sinônimos / variações em Português -> Glosa oficial do LEXICON (94 sinais)
     SYNONYM_MAP: Dict[str, str] = {
-
-# Pessoas / Sujeitos
-
+        # Pessoas / Sujeitos
         "ESTUDANTE": "ALUNO",
-
         "DISCENTE": "ALUNO",
-
         "UNIVERSITARIO": "ALUNO",
-
         "COLEGIAL": "ALUNO",
-
-        "DOCENTE": "PROFESSOR",
-
-        "MESTRE": "PROFESSOR",
-
-        "EDUCADOR": "PROFESSOR",
-
-        "INSTRUTOR": "PROFESSOR",
-
-        "DOUTOR": "MEDICO",
-
-        "ENFERMEIRO": "MEDICO",
-
-        "GAROTO": "CRIANCA",
-
-        "GAROTA": "CRIANCA",
-
-        "MENINO": "CRIANCA",
-
-        "MENINA": "CRIANCA",
-
-        "BEBE": "CRIANCA",
-
-        "JOVEM": "CRIANCA",
-
         "FILHA": "FILHO",
+        "OUTROS": "TERCEIROS",
+        "TERCEIRO": "TERCEIROS",
 
-        "IRMA": "IRMAO",
+        # Energia / Atendimento / Serviços
+        "OSCILAR": "OSCELAR",
+        "OSCILANDO": "OSCELAR",
+        "OSCILACAO": "OSCELAR",
+        "VARIANDO": "INSTAVEL",
+        "FRACA": "INSTAVEL",
+        "ELETRICIDADE": "ENERGIA",
+        "ELETRICA": "ENERGIA",
+        "LAMPADA": "LUZ",
+        "ILUMINACAO": "LUZ",
+        "CLARIDADE": "LUZ",
+        "FALTA": "FALTAR",
+        "FALTANDO": "FALTAR",
+        "FALTOU": "FALTAR",
+        "SEM": "FALTAR",
+        "ACABOU": "FALTAR",
+        "CAIU": "CAIR",
+        "CAINDO": "CAIR",
+        "QUEDA": "CAIR",
+        "RELIGACAO": "RELIGAR",
+        "LIGAR": "RELIGAR",
+        "ATIVAR": "RELIGAR",
+        "PEDIR": "SOLICITAR",
+        "PEDIDO": "SOLICITAR",
+        "SOLICITACAO": "SOLICITAR",
+        "REQUISITAR": "SOLICITAR",
+        "AVISAR": "INFORMAR",
+        "COMUNICAR": "INFORMAR",
+        "RELATAR": "INFORMAR",
+        "REGISTRAR": "CADASTRAR",
+        "CADASTRO": "CADASTRAR",
+        "ATENDIMENTO": "SERVICO",
+        "TRABALHO": "SERVICO",
+        "MANUTENCAO": "INTERVENCAO",
+        "REPARO": "INTERVENCAO",
+        "CONSERTO": "INTERVENCAO",
+        "URGENTE": "URGENCIA",
+        "EMERGENCIA": "URGENCIA",
+        "PRIORIDADE": "URGENCIA",
+        "RAZAO": "MOTIVO",
+        "CAUSA": "MOTIVO",
 
-        "COISA": "PROBLEMA",
-
-        "GENTE": "PESSOA",
-
-        "INDIVIDUO": "PESSOA",
-
-        "COLEGA": "AMIGO",
-
-        "PARCEIRO": "AMIGO",
-
-        "COMPANHEIRO": "AMIGO",
-
-        "PAPAI": "PAI",
-
-        "MAMAE": "MAE",
-
-        "SENHOR": "HOMEM",
-
-        "SENHORA": "MULHER",
-
-        "MOCA": "MULHER",
-
-        "RAPAZ": "HOMEM",
-
-        "TU": "VOCE",
-
-        "VOCES": "VOCE",
-
-        "AGENTE": "NOS",
-
-
-
-# Objetos / Lugares / Substantivos
-
-        "COLEGIO": "ESCOLA",
-
-        "AULA": "ESCOLA",
-
-        "UNIVERSIDADE": "FACULDADE",
-
-        "CURSO": "FACULDADE",
-
-        "RESIDENCIA": "CASA",
-
-        "LAR": "CASA",
-
-        "MORADIA": "CASA",
-
-        "APARTAMENTO": "CASA",
-
-        "CLINICA": "HOSPITAL",
-
-        "POSTO": "HOSPITAL",
-
-        "EMPREGO": "TRABALHO",
-
-        "SERVICO": "TRABALHO",
-
-        "ESCRITORIO": "TRABALHO",
-
-        "MUNICIPIO": "CIDADE",
-
-        "PAIS": "BRASIL",
-
-        "GRANA": "DINHEIRO",
-
-        "MOEDA": "DINHEIRO",
-
-        "VALOR": "DINHEIRO",
-
-        "PRECO": "DINHEIRO",
-
-        "PAGAMENTO": "BANCO",
-
+        # Financeiro / Pagamento / Documentos
+        "PAGAR": "PAGO",
+        "PAGAMENTO": "PAGO",
+        "QUITADO": "PAGO",
+        "PAGUEI": "PAGO",
         "CAIXA": "BANCO",
-
         "AGENCIA": "BANCO",
+        "REAIS": "REAL",
+        "DINHEIRO": "REAL",
+        "MOEDA": "CENTAVOS",
+        "CENTAVO": "CENTAVOS",
+        "VALOR": "QUANTO_CUSTA",
+        "PRECO": "QUANTO_CUSTA",
+        "CUSTO": "QUANTO_CUSTA",
+        "CUSTA": "QUANTO_CUSTA",
+        "FATURA": "VENCIMENTO",
+        "CONTA": "VENCIMENTO",
+        "BOLETO": "VENCIMENTO",
+        "PRAZO": "VENCIMENTO",
+        "DIA": "DATA",
+        "SITE": "PAGINA",
+        "PORTAL": "PAGINA",
+        "TELA": "PAGINA",
+        "ONLINE": "DIGITAL",
+        "VIRTUAL": "DIGITAL",
+        "EMAIL": "E-MAIL",
+        "ZAP": "WHATSAPP",
+        "WPP": "WHATSAPP",
+        "MENSAGEM": "WHATSAPP",
+        "CELULAR": "WHATSAPP",
+        "TELEFONE": "WHATSAPP",
 
+        # Locais / Casa / Objetos
+        "QUARTO": "COMODO",
+        "SALA": "COMODO",
+        "COZINHA": "COMODO",
+        "COMODOS": "COMODO",
+        "CASA": "COMODO",
+        "AVENIDA": "RUA",
+        "ENDERECO": "RUA",
+        "CAMINHO": "RUA",
+        "CRUZAMENTO": "ESQUINA",
+        "PLANTA": "ARVORE",
+        "GALHO": "ARVORE",
+        "TROVAO": "RAIO",
+        "RELAMPAGO": "RAIO",
+        "TEMPESTADE": "RAIO",
         "SANITARIO": "BANHEIRO",
-
         "TOALETE": "BANHEIRO",
-
         "WC": "BANHEIRO",
-
-        "PRIVADA": "BANHEIRO",
-
         "SOM": "BARULHO",
-
         "RUIDO": "BARULHO",
-
-        "GRITO": "BARULHO",
-
+        "ESTRondo": "BARULHO",
         "DOCE": "BALA",
-
         "BOMBOM": "BALA",
-
-        "ACUCAR": "BALA",
-
         "FRUTA": "MACA",
-
-        "ALIMENTO": "COMIDA",
-
-        "REFEICAO": "COMIDA",
-
-        "ALMOCO": "COMIDA",
-
-        "JANTAR": "COMIDA",
-
         "LANCHE": "PAO",
-
-        "BEBIDA": "AGUA",
-
-        "REFRIGERANTE": "SUCO",
-
-        "TELEFONE": "CELULAR",
-
-        "SMARTPHONE": "CELULAR",
-
-        "NOTEBOOK": "COMPUTADOR",
-
-        "PC": "COMPUTADOR",
-
-        "LAPTOP": "COMPUTADOR",
-
-        "AUTOMOVEL": "CARRO",
-
-        "VEICULO": "CARRO",
-
-        "TRANSPORTE": "ONIBUS",
-
-        "APOSTILA": "LIVRO",
-
-        "TEXTO": "LIVRO",
-
-        "LAPIS": "CANETA",
-
-        "PAPEL": "CADERNO",
-
         "INJECAO": "VACINA",
-
         "REMEDIO": "VACINA",
-
         "MEDICAMENTO": "VACINA",
 
+        # Saudações / Cortesia / Estado
+        "OLA": "OI",
+        "ALO": "OI",
+        "ADEUS": "TCHAU",
+        "ATE": "TCHAU",
+        "OBRIGADA": "OBRIGADO",
+        "GRATO": "OBRIGADO",
+        "AGRADECER": "OBRIGADO",
+        "AGRADECIDO": "OBRIGADO",
+        "PERDAO": "DESCULPA",
+        "DESCULPE": "DESCULPA",
+        "FAVOR": "POR_FAVOR",
+        "GENTILEZA": "POR_FAVOR",
         "RECEIO": "MEDO",
-
         "PAVOR": "MEDO",
-
-        "ASSUSTADO": "MEDO",
-
         "SUSTO": "MEDO",
-
+        "ASSUSTADO": "MEDO",
         "MAU": "RUIM",
-
         "PESSIMO": "RUIM",
-
         "HORRIVEL": "RUIM",
+        "PROBLEMA": "RUIM",
+        "NORMAL": "COMUM",
+        "HABITUAL": "COMUM",
 
-        "FEIO": "RUIM",
-
-        "OTIMO": "BOM",
-
-        "EXCELENTE": "BOM",
-
-        "LEGAL": "BOM",
-
-        "BEM": "BOM",
-
-        "LINDO": "BONITO",
-
-        "BELO": "BONITO",
-
-        "SIMPLES": "FACIL",
-
-        "COMPLICADO": "DIFICIL",
-
-        "DURO": "DIFICIL",
-
-
-
-# Verbos / Ações
-
+        # Verbos / Quantificadores / Tempo
+        "QUERER": "QUERO",
+        "PRECISO": "QUERO",
+        "PRECISAR": "QUERO",
+        "GOSTARIA": "QUERO",
         "DESEJAR": "VONTADE",
-
         "DESEJO": "VONTADE",
-
-        "AFIM": "VONTADE",
-
+        "DESEJA": "VONTADE",
         "OCORRER": "ACONTECER",
-
+        "OCORREU": "ACONTECER",
+        "ACONTECEU": "ACONTECER",
         "SUCEDER": "ACONTECER",
-
-        "HAVER": "ACONTECER",
-
+        "EXISTIR": "HAVER",
+        "EXISTE": "HAVER",
+        "TEM": "HAVER",
+        "TER": "HAVER",
+        "HA": "HAVER",
         "CURTIR": "APROVEITAR",
-
         "DESFRUTAR": "APROVEITAR",
-
         "USAR": "APROVEITAR",
-
-        "COMPREENDER": "ENTENDER",
-
-        "PERCEBER": "ENTENDER",
-
-        "CONHECIMENTO": "SABER",
-
         "CONHECO": "CONHECER",
-
-        "LER": "ESTUDAR",
-
-        "PESQUISAR": "ESTUDAR",
-
-        "TREINAR": "APRENDER",
-
-        "EXPLICAR": "ENSINAR",
-
-        "ORIENTAR": "ENSINAR",
-
-        "AUXILIAR": "AJUDAR",
-
-        "SOCORRER": "AJUDAR",
-
-        "APOIO": "AJUDAR",
-
-        "ADQUIRIR": "COMPRAR",
-
-        "PAGAR": "COMPRAR",
-
-        "OLHAR": "VER",
-
-        "ENXERGAR": "VER",
-
-        "ASSISTIR": "VER",
-
-        "OBSERVAR": "VER",
-
-        "ALIMENTAR": "COMER",
-
-        "ALMOCAR": "COMER",
-
-        "JANTAR": "COMER",
-
-        "TOMAR": "BEBER",
-
-        "INGERIR": "BEBER",
-
-        "DESCANSAR": "DORMIR",
-
-        "DEITAR": "DORMIR",
-
-        "SONO": "DORMIR",
-
-        "CAMINHAR": "IR",
-
-        "ANDAR": "IR",
-
-        "VIAJAR": "IR",
-
-        "PARTIR": "IR",
-
-        "CHEGAR": "VIR",
-
-        "VOLTAR": "VIR",
-
-        "RETORNAR": "VIR",
-
-        "AMAR": "GOSTAR",
-
-        "ADORAR": "GOSTAR",
-
-        "NECESSITAR": "PRECISAR",
-
-        "CONSEGUIR": "PODER",
-
+        "SABER": "CONHECER",
+        "PROSSEGUIR": "AVANCAR",
+        "CONTINUAR": "AVANCAR",
+        "SEGUIR": "AVANCAR",
+        "PROXIMO": "PROXIMA",
+        "SEGUINTE": "PROXIMA",
+        "PASSADO": "ANTERIOR",
+        "ANTES": "ANTERIOR",
+        "AGORA": "JA",
+        "TODO": "TODA",
+        "TODOS": "TODA",
+        "TODAS": "TODA",
+        "INTEIRA": "TODA",
+        "INTEIRO": "TODA",
+        "ALGUM": "ALGUNS",
+        "ALGUMA": "ALGUNS",
+        "ALGUMAS": "ALGUNS",
+        "IGUAL": "MESMO",
+        "POSITIVO": "SIM",
+        "CLARO": "SIM",
+        "NEGATIVO": "NAO",
+        "ONDE": "CADE",
     }
 
 
@@ -773,97 +659,92 @@ class LibrasCorrectionPipeline:
 
 
         has_question_mark = "?" in raw_text
-
         has_exclamation = "!" in raw_text
 
+        # 0. Agrupa expressões compostas do léxico (ex: "bom dia" -> "BOM_DIA",
+        #    "qual seu nome?" -> "QUAL_SEU_NOME", "somente alguns cômodos" -> "SOMENTE_ALGUNS_COMODOS")
+        #    ANTES da remoção de stopwords para não quebrar sinais multi-palavra.
+        clean_word_pairs: List[Tuple[str, str]] = []
+        for tok in raw_tokens:
+            if tok in ("?", "!"):
+                continue
+            n_tok = normalize_gloss(tok)
+            if n_tok:
+                clean_word_pairs.append((tok, n_tok))
 
+        merged_tokens: List[str] = []
+        idx_tok = 0
+        total_toks = len(clean_word_pairs)
+        while idx_tok < total_toks:
+            matched_len = 0
+            matched_gloss: Optional[str] = None
+            for window in range(min(5, total_toks - idx_tok), 1, -1):
+                candidate = "_".join(clean_word_pairs[idx_tok + k][1] for k in range(window))
+                if candidate in self.lexicon_signs:
+                    matched_len = window
+                    matched_gloss = candidate
+                    break
+                alias_target = self.MULTIWORD_ALIASES.get(candidate)
+                if alias_target and alias_target in self.lexicon_signs:
+                    matched_len = window
+                    matched_gloss = alias_target
+                    break
+            if matched_gloss and matched_len > 1:
+                merged_tokens.append(matched_gloss)
+                idx_tok += matched_len
+            else:
+                merged_tokens.append(clean_word_pairs[idx_tok][0])
+                idx_tok += 1
 
-# 1. Remove as stopwords em português ANTES de começar as correções
-
-        tokens_without_stopwords, removed_stopwords = self.remove_portuguese_stopwords(raw_tokens)
-
-
+        # 1. Remove as stopwords em português ANTES de começar as correções
+        tokens_without_stopwords, removed_stopwords = self.remove_portuguese_stopwords(merged_tokens)
 
         detected_qu = False
-
         detected_negation = False
 
-
-
         validated_glosses: List[str] = []
-
         word_corrections: List[Dict[str, Any]] = []
-
         unresolved_words: List[str] = []
 
-
-
-# 2. Inicia as correções apenas sobre os tokens relevantes
-
+        # 2. Inicia as correções apenas sobre os tokens relevantes
         for raw_token in tokens_without_stopwords:
-
             norm = normalize_gloss(raw_token)
-
             if not norm:
-
                 continue
 
-
-
-            if norm in self.QUESTION_QU_WORDS:
-
+            if norm in self.LEXICON_QU_GLOSSES:
                 detected_qu = True
 
-                continue
-
+            if norm in self.QUESTION_QU_WORDS:
+                detected_qu = True
+                if norm not in self.lexicon_signs and norm not in self.SYNONYM_MAP:
+                    continue
             if norm in self.NEGATION_WORDS:
-
                 detected_negation = True
-
                 if norm not in self.lexicon_signs:
-
                     continue
 
-
-
-# Palavra já existe diretamente no LEXICON de 100 sinais
-
+            # Palavra/expressão já existe diretamente no LEXICON oficial
             if norm in self.lexicon_signs:
-
                 validated_glosses.append(norm)
-
             else:
-
-# Palavra fora do léxico -> Aciona motor de Sugestão de Correção ANTES de enviar ao S6
-
+                # Palavra fora do léxico -> Aciona motor de Sugestão de Correção ANTES de enviar ao S6
                 alternatives = self.suggest_alternatives_for_word(norm)
-
                 chosen = alternatives[0]["gloss"] if (alternatives and auto_apply_top_suggestion) else None
-
-
+                if chosen in self.LEXICON_QU_GLOSSES:
+                    detected_qu = True
 
                 word_corrections.append({
-
                     "original_word": raw_token,
-
                     "normalized": norm,
-
                     "status": "SUBSTITUIDA_POR_SUGESTAO" if chosen else "SEM_CORRESPONDENCIA_DIRETA",
-
                     "applied_gloss": chosen,
-
                     "suggestions": alternatives,
-
                 })
 
-
-
                 if chosen:
-
                     validated_glosses.append(chosen)
-
                 else:
-
                     unresolved_words.append(norm)
 
 
@@ -985,7 +866,11 @@ class LibrasCorrectionPipeline:
         if not glosses:
             raise ValueError("Não há glosas para gerar a frase.")
 
-        cleaned_glosses = [str(gloss).strip().upper() for gloss in glosses if str(gloss).strip()]
+        cleaned_glosses = [
+            str(gloss).replace("_", " ").strip().upper()
+            for gloss in glosses
+            if str(gloss).strip()
+        ]
         if not cleaned_glosses:
             raise ValueError("Lista de glosas sem termos válidos.")
 
