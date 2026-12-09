@@ -27,6 +27,7 @@ import json
 import logging
 import mimetypes
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -296,31 +297,7 @@ class A6ApplicationBackend:
                 pass
 
             # Gera o .glb animado para o avatar 3D no navegador
-            candidatos_py = [
-                BASE_DIR / ".venv" / "blender" / "bin" / "python",
-                BASE_DIR / ".venv" / "blender" / "Scripts" / "python.exe",
-                BASE_DIR / "envs" / "blender" / "bin" / "python",
-                BASE_DIR / "envs" / "blender" / "Scripts" / "python.exe",
-            ]
-            py_blender = next((str(p) for p in candidatos_py if p.exists() or p.is_symlink()), None)
-            if py_blender:
-                try:
-                    cmd = [py_blender, str(BASE_DIR / "avatar" / "generate_video.py"), "--arquivo", str(traj_path)]
-                    log.info("Sintetizando avatar 3D para a nova trajetória '%s'...", traj_path.name)
-                    t0 = time.time()
-                    proc = subprocess.run(cmd, timeout=30, capture_output=True, text=True)
-                    dt = time.time() - t0
-                    if proc.returncode == 0:
-                        target_glb = BASE_DIR / "avatar" / "saida" / f"{traj_path.stem}.glb"
-                        if target_glb.exists():
-                            glb_url = f"/avatar/saida/{traj_path.stem}.glb"
-                        else:
-                            glb_url = f"/avatar/saida/aluno_corrigido.glb?t={int(time.time()*1000)}"
-                        log.info("Avatar 3D (.glb) gerado com sucesso em %.1fs: %s", dt, glb_url)
-                    else:
-                        log.warning("generate_video.py falhou (código %d): %s", proc.returncode, proc.stderr)
-                except Exception as exc:
-                    log.warning("Falha ao gerar GLB com Blender: %s", exc)
+            glb_url = self._render_trajectory_to_glb(traj_path, timeout_sec=120)
 
         record = {
             "timestamp": time.strftime("%H:%M:%S"),
@@ -440,29 +417,59 @@ class A6ApplicationBackend:
                 s["chosen_gloss"] = chosen_norm
         return {"status": "OK", "replaced": original_gloss, "with": chosen_gloss}
 
+    @staticmethod
+    def _build_blender_cmd(traj_path: Path) -> Optional[List[str]]:
+        """Monta o comando para rodar `generate_video.py` via `.venv/blender` ou `blender` do sistema."""
+        script_path = str(BASE_DIR / "avatar" / "generate_video.py")
+        candidatos_py = [
+            BASE_DIR / ".venv" / "blender" / "bin" / "python",
+            BASE_DIR / ".venv" / "blender" / "Scripts" / "python.exe",
+            BASE_DIR / "envs" / "blender" / "bin" / "python",
+            BASE_DIR / "envs" / "blender" / "Scripts" / "python.exe",
+        ]
+        py_blender = next((str(p) for p in candidatos_py if p.exists() or p.is_symlink()), None)
+        if py_blender:
+            return [py_blender, script_path, "--arquivo", str(traj_path)]
+
+        blender_bin = shutil.which("blender")
+        if blender_bin:
+            return [blender_bin, "-b", "--python", script_path, "--", "--arquivo", str(traj_path)]
+        return None
+
+    def _render_trajectory_to_glb(self, traj_path: Path, timeout_sec: int = 120) -> str:
+        """Executa o Blender para exportar o `.glb` da trajetória e retorna a URL relativa."""
+        glb_url = "/avatar/saida/aluno_corrigido.glb"
+        if not traj_path.is_file():
+            return glb_url
+
+        cmd = self._build_blender_cmd(traj_path)
+        if not cmd:
+            log.warning("Blender não encontrado (.venv/blender ou comando 'blender'). Usando fallback '%s'.", glb_url)
+            return glb_url
+
+        try:
+            log.info("Sintetizando avatar 3D para a nova trajetória '%s'...", traj_path.name)
+            t0 = time.time()
+            proc = subprocess.run(cmd, timeout=timeout_sec, capture_output=True, text=True)
+            dt = time.time() - t0
+            if proc.returncode == 0:
+                target_glb = BASE_DIR / "avatar" / "saida" / f"{traj_path.stem}.glb"
+                if target_glb.exists():
+                    glb_url = f"/avatar/saida/{traj_path.stem}.glb"
+                else:
+                    glb_url = f"/avatar/saida/aluno_corrigido.glb?t={int(time.time() * 1000)}"
+                log.info("Avatar 3D (.glb) gerado com sucesso em %.1fs: %s", dt, glb_url)
+            else:
+                log.warning("generate_video.py falhou (código %d): %s", proc.returncode, proc.stderr)
+        except Exception as exc:
+            log.warning("Falha ao gerar GLB com Blender: %s", exc)
+        return glb_url
+
     def _render_trajectory_file_async(self, traj_path: Path, meta: Optional[Dict[str, Any]] = None):
         """Gera o .glb a partir de um JSON de trajetória salvo em `avatar/entry/` e atualiza `latest_s6_trajectory`."""
         def _worker():
             try:
-                candidatos_py = [
-                    BASE_DIR / ".venv" / "blender" / "bin" / "python",
-                    BASE_DIR / ".venv" / "blender" / "Scripts" / "python.exe",
-                    BASE_DIR / "envs" / "blender" / "bin" / "python",
-                    BASE_DIR / "envs" / "blender" / "Scripts" / "python.exe",
-                ]
-                py_blender = next((str(p) for p in candidatos_py if p.exists() or p.is_symlink()), None)
-                glb_url = "/avatar/saida/aluno_corrigido.glb"
-                if py_blender and traj_path.is_file():
-                    cmd = [py_blender, str(BASE_DIR / "avatar" / "generate_video.py"), "--arquivo", str(traj_path)]
-                    proc = subprocess.run(cmd, timeout=45, capture_output=True, text=True)
-                    if proc.returncode == 0:
-                        target_glb = BASE_DIR / "avatar" / "saida" / f"{traj_path.stem}.glb"
-                        if target_glb.exists():
-                            glb_url = f"/avatar/saida/{traj_path.stem}.glb"
-                        else:
-                            glb_url = f"/avatar/saida/aluno_corrigido.glb?t={int(time.time() * 1000)}"
-                    else:
-                        log.warning("generate_video.py falhou (código %d): %s", proc.returncode, proc.stderr)
+                glb_url = self._render_trajectory_to_glb(traj_path, timeout_sec=120)
                 m = meta or {}
                 self.latest_s6_trajectory = {
                     "key": f"{m.get('trajectory_id', traj_path.stem)}:{time.time()}",
@@ -1586,17 +1593,6 @@ INDEX_HTML = """<!DOCTYPE html>
             Digite uma frase acima e clique em <b>Traduzir para LIBRAS</b> para visualizar os sinais no Intérprete 3D.
           </div>
         </div>
-
-        <hr class="divider" />
-
-        <div class="sub-section-title">
-          <span>🎥 Cadastrar Novo Sinal no Vocabulário</span>
-        </div>
-        <div class="row">
-          <input type="text" id="captureInput" placeholder="Nome do novo sinal (ex: ATENDIMENTO)" value="" />
-          <button class="secondary" onclick="captureSignI4()" style="white-space:nowrap;">🎥 Gravar Sinal</button>
-        </div>
-        <div id="captureBox" class="box" style="display:none;"></div>
       </section>
 
       <!-- COLUNA 2: LIBRAS -> PORTUGUÊS -->
@@ -1709,7 +1705,7 @@ INDEX_HTML = """<!DOCTYPE html>
 
         <div class="box">
           <div class="box-header">
-            <span>✨ Prévia do Movimento (Espelhada)</span>
+            <span>✨ Prévia do Movimento</span>
             <span id="trajStatus" class="badge">Pronto</span>
           </div>
           <canvas id="trajCanvas" width="420" height="190"></canvas>
@@ -2613,40 +2609,6 @@ INDEX_HTML = """<!DOCTYPE html>
         fetchState();
       } catch (e) {
         showErrorPopup('Erro ao concluir frase', 'Não foi possível finalizar a frase atual.', 'error');
-      }
-    }
-
-    async function captureSignI4() {
-      const inp = document.getElementById('captureInput');
-      const sign_label = (inp ? inp.value : '').trim();
-      if (!sign_label) {
-        showErrorPopup(
-          'Informe o nome do sinal',
-          'Digite o nome do novo sinal que deseja cadastrar antes de iniciar a gravação.',
-          'warn'
-        );
-        if (inp) inp.focus();
-        return;
-      }
-
-      try {
-        const res = await fetch('/api/capture_sign', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({sign_label})
-        });
-        if (!res.ok) throw new Error('Falha HTTP');
-        const data = await res.json();
-        const box = document.getElementById('captureBox');
-        box.style.display = 'block';
-        box.innerHTML = `✅ Sinal <b>${formatGlossDisplay(data.reply.sign_label)}</b> gravado com sucesso (${data.reply.frame_count} quadros capturados).`;
-        if (inp) inp.value = '';
-      } catch (e) {
-        showErrorPopup(
-          'Falha na gravação do sinal',
-          'Não foi possível concluir a captura do novo sinal pela câmera. Tente novamente.',
-          'error'
-        );
       }
     }
 

@@ -2,8 +2,11 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-# Instala apenas as dependências leves necessárias para o servidor web + Kafka em nuvem
-RUN pip install --no-cache-dir confluent-kafka==2.8.2 numpy==1.26.4
+# Instala Blender (ARM64/x86_64) para gerar animações .glb dinâmicas + dependências Python
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends blender \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir confluent-kafka==2.8.2 numpy==1.26.4
 
 # Copia os arquivos necessários do componente A6
 COPY lexicon_a6.json /app/lexicon_a6.json

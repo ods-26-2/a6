@@ -1,28 +1,28 @@
 {
   "context_id": "frase-001",
-  "session_id": "sessao-realtime-f0e2b0",
-  "signer_id": "signer-01",
-  "close_reason": "Pausa longa entre sinais (5.50s >= 3.0s)",
-  "started_at": "2026-12-04T12:25:20.820Z",
-  "ended_at": "2026-12-04T12:25:25.020Z",
+  "session_id": "6b4ca56d",
+  "signer_id": null,
+  "close_reason": "Pausa longa entre sinais (13.91s >= 3.0s)",
+  "started_at": "2026-12-09T02:22:39.646Z",
+  "ended_at": "2026-12-09T02:22:46.777Z",
   "raw_gloss_sequence": [
-    "ALUNO",
-    "ESTUDAR",
-    "HOJE"
+    "BANCO",
+    "BANCO",
+    "CAIR"
   ],
   "grammatical_gloss_sequence": [
-    "HOJE",
-    "ALUNO",
-    "ESTUDAR"
+    "BANCO",
+    "BANCO",
+    "CAIR"
   ],
   "suggested_corrected_sentence": [
-    "HOJE",
-    "ALUNO",
-    "ESTUDAR"
+    "BANCO",
+    "BANCO",
+    "CAIR"
   ],
-  "was_syntactically_reordered": true,
+  "was_syntactically_reordered": false,
   "had_low_confidence_replacements": false,
-  "portuguese_sentence": "Hoje, o aluno estuda.",
+  "portuguese_sentence": "O banco cai.",
   "qwen_status": "OK",
   "qwen_error": null,
   "facial_markers": [
@@ -30,47 +30,34 @@
   ],
   "signs_detail": [
     {
-      "gloss": "ALUNO",
-      "category": "SUJEITO",
-      "confidence": 0.92,
+      "gloss": "BANCO",
+      "category": "OBJETO",
+      "confidence": 0.9614,
       "needs_suggestion": false,
       "top_suggestion": null,
       "alternatives": [],
-      "start_at": "2026-12-04T12:25:20.820Z",
-      "end_at": "2026-12-04T12:25:22.020Z"
+      "start_at": "2026-12-09T02:22:39.646Z",
+      "end_at": "2026-12-09T02:22:40.556Z"
     },
     {
-      "gloss": "ESTUDAR",
+      "gloss": "BANCO",
+      "category": "OBJETO",
+      "confidence": 0.9157,
+      "needs_suggestion": false,
+      "top_suggestion": null,
+      "alternatives": [],
+      "start_at": "2026-12-09T02:22:43.187Z",
+      "end_at": "2026-12-09T02:22:44.722Z"
+    },
+    {
+      "gloss": "CAIR",
       "category": "VERBO",
-      "confidence": 0.89,
+      "confidence": 0.9466,
       "needs_suggestion": false,
       "top_suggestion": null,
       "alternatives": [],
-      "start_at": "2026-12-04T12:25:22.420Z",
-      "end_at": "2026-12-04T12:25:23.620Z"
-    },
-    {
-      "gloss": "HOJE",
-      "category": "TEMPO",
-      "confidence": 0.52,
-      "needs_suggestion": false,
-      "top_suggestion": "HOJE",
-      "alternatives": [
-        {
-          "gloss": "HOJE",
-          "confidence": 0.38,
-          "in_lexicon": true,
-          "source": "i4_alternatives"
-        },
-        {
-          "gloss": "AMANHA",
-          "confidence": 0.1,
-          "in_lexicon": true,
-          "source": "i4_alternatives"
-        }
-      ],
-      "start_at": "2026-12-04T12:25:23.920Z",
-      "end_at": "2026-12-04T12:25:25.020Z"
+      "start_at": "2026-12-09T02:22:45.908Z",
+      "end_at": "2026-12-09T02:22:46.777Z"
     }
   ]
 }
